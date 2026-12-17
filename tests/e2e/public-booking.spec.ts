@@ -112,7 +112,7 @@ test.describe("Public Booking Flow", () => {
       page,
     }) => {
       await page.setViewportSize({ width, height: 900 });
-      await page.goto(`/${testUsername}/${testEventTypeSlug}`);
+      await page.goto(`/book/${testUsername}/${testEventTypeSlug}`);
       await page.getByText("Can't find a time that works?").click();
 
       const dialog = page.getByRole("dialog");
