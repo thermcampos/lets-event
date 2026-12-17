@@ -116,7 +116,7 @@ export function ProposalModal({
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-6 mt-2">
-            <div className="grid sm:grid-cols-2 gap-6">
+            <div className="grid sm:grid-cols-[auto_minmax(0,1fr)] gap-6">
               <div>
                 <p className="text-sm font-medium mb-3">Proposed date</p>
                 <Calendar
@@ -128,7 +128,7 @@ export function ProposalModal({
                 />
               </div>
 
-              <div className="space-y-4">
+              <div className="space-y-4 min-w-0">
                 <div className="space-y-2">
                   <Label htmlFor="proposedTime">Proposed time</Label>
                   <Input

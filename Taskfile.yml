@@ -8,6 +8,11 @@ version: "3"
 # against the compose Postgres, so only Docker is needed on the host.
 # Tasks shell out to npm scripts so CI, hooks, and the gate stay in sync.
 
+# Local compose Postgres. Deliberately hardcoded (not read from the shell) so the
+# db:* tasks can never run migrations or seeds against a remote database.
+vars:
+  LOCAL_DATABASE_URL: postgresql://postgres:postgres@localhost:55002/eventme?schema=public
+
 tasks:
   default:
     desc: List available tasks
@@ -84,6 +89,27 @@ tasks:
   db:up:
     desc: Start Postgres and wait until it is healthy
     cmd: docker compose up -d
+
+  db:migrate:
+    desc: Apply migrations to the local compose Postgres
+    deps: [deps]
+    env:
+      DATABASE_URL: "{{.LOCAL_DATABASE_URL}}"
+    cmd: npx prisma migrate deploy
+
+  db:seed:
+    desc: Seed the local compose Postgres
+    deps: [deps]
+    env:
+      DATABASE_URL: "{{.LOCAL_DATABASE_URL}}"
+    cmd: npm run db:seed
+
+  db:setup:
+    desc: Start Postgres, wait until healthy, migrate and seed (local)
+    cmds:
+      - docker compose up -d --wait letsevent-db
+      - task: db:migrate
+      - task: db:seed
 
   db:down:
     desc: Stops Postgres and tear it down
