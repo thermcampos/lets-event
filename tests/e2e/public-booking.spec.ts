@@ -107,6 +107,27 @@ test.describe("Public Booking Flow", () => {
     ).toBeVisible();
   });
 
+  for (const width of [640, 768, 1280]) {
+    test(`proposal modal calendar does not overlap the form fields at ${width}px`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`/${testUsername}/${testEventTypeSlug}`);
+      await page.getByText("Can't find a time that works?").click();
+
+      const dialog = page.getByRole("dialog");
+      const calendar = await dialog
+        .locator("[data-slot=calendar]")
+        .boundingBox();
+      const timeInput = await dialog.locator("#proposedTime").boundingBox();
+      expect(calendar).not.toBeNull();
+      expect(timeInput).not.toBeNull();
+      if (!calendar || !timeInput) return;
+
+      expect(calendar.x + calendar.width).toBeLessThanOrEqual(timeInput.x);
+    });
+  }
+
   test("should show not found for non-existent username", async ({ page }) => {
     await page.goto(`/nonexistent${uniqueId()}/meeting`);
     await expectNotFound(page);
