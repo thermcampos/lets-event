@@ -1,13 +1,18 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
-import { bookingHostSelect } from "@/lib/booking-host";
 import { buildBookingDescription } from "@/lib/booking-links";
+import {
+  confirmProposal,
+  declineBooking,
+  findOwnedBookingWithHost,
+  setCalendarEvent,
+} from "@/lib/data/bookings";
+import { findUserByEmail } from "@/lib/data/users";
 import {
   createGoogleCalendarEvent,
   deleteGoogleCalendarEvent,
   isGoogleCalendarConnected,
 } from "@/lib/google-calendar";
-import { prisma } from "@/lib/prisma.server";
 import {
   sendProposalApprovedEmail,
   sendProposalDeclinedEmail,
@@ -35,18 +40,13 @@ export async function POST(
       );
     }
 
-    const user = await prisma.user.findUnique({
-      where: { email: session.user.email },
-    });
+    const user = await findUserByEmail(session.user.email);
 
     if (!user) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
 
-    const booking = await prisma.booking.findFirst({
-      where: { id, userId: user.id },
-      include: { eventType: true, user: { select: bookingHostSelect } },
-    });
+    const booking = await findOwnedBookingWithHost(id, user.id);
 
     if (!booking) {
       return NextResponse.json({ error: "Booking not found" }, { status: 404 });
@@ -60,11 +60,7 @@ export async function POST(
     }
 
     if (action === "decline") {
-      const updated = await prisma.booking.update({
-        where: { id },
-        data: { status: "declined", respondedAt: new Date() },
-        include: { eventType: true },
-      });
+      const updated = await declineBooking(id);
 
       try {
         await sendProposalDeclinedEmail({
@@ -84,47 +80,19 @@ export async function POST(
     }
 
     // action === "approve"
-    // Use a transaction to prevent race condition when two proposals overlap
-    const updated = await prisma.$transaction(async (tx) => {
-      // Re-check for conflicts inside transaction
-      const conflict = await tx.booking.findFirst({
-        where: {
-          id: { not: id },
-          eventTypeId: booking.eventTypeId,
-          status: { in: ["confirmed", "proposed"] },
-          OR: [
-            {
-              AND: [
-                { startTime: { lte: booking.startTime } },
-                { endTime: { gt: booking.startTime } },
-              ],
-            },
-            {
-              AND: [
-                { startTime: { lt: booking.endTime } },
-                { endTime: { gte: booking.endTime } },
-              ],
-            },
-            {
-              AND: [
-                { startTime: { gte: booking.startTime } },
-                { endTime: { lte: booking.endTime } },
-              ],
-            },
-          ],
+    // Checked and confirmed in one transaction, so two overlapping proposals
+    // can't both be approved
+    const updated = await confirmProposal(booking);
+
+    if (!updated) {
+      return NextResponse.json(
+        {
+          error:
+            "Another booking was confirmed for this time. Cannot approve this proposal.",
         },
-      });
-
-      if (conflict) {
-        throw new Error("CONFLICT");
-      }
-
-      return tx.booking.update({
-        where: { id },
-        data: { status: "confirmed", respondedAt: new Date() },
-        include: { eventType: true, user: { select: bookingHostSelect } },
-      });
-    });
+        { status: 409 },
+      );
+    }
 
     // Create Google Calendar event
     let meetLink: string | null = null;
@@ -148,12 +116,9 @@ export async function POST(
 
         orphanedEventId = calendarEvent.eventId;
         meetLink = calendarEvent.meetLink || null;
-        await prisma.booking.update({
-          where: { id },
-          data: {
-            googleCalendarEventId: calendarEvent.eventId || null,
-            meetLink,
-          },
+        await setCalendarEvent(id, {
+          googleCalendarEventId: calendarEvent.eventId || null,
+          meetLink,
         });
         orphanedEventId = undefined; // booking now references the event
       }
@@ -190,15 +155,6 @@ export async function POST(
 
     return NextResponse.json({ ...updated, meetLink });
   } catch (error) {
-    if (error instanceof Error && error.message === "CONFLICT") {
-      return NextResponse.json(
-        {
-          error:
-            "Another booking was confirmed for this time. Cannot approve this proposal.",
-        },
-        { status: 409 },
-      );
-    }
     console.error("Proposal respond error:", error);
     return NextResponse.json(
       { error: "Internal server error" },

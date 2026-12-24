@@ -1,13 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { buildAccount } from "../helpers/builders";
+import { accountsData } from "../helpers/data-mock";
 import { useTestEnv } from "../helpers/env";
 
-const { g, prismaMock } = vi.hoisted(() => ({
+const { g } = vi.hoisted(() => ({
   g: {} as ReturnType<
     typeof import("../helpers/googleapis-mock").createGoogleMock
-  >,
-  prismaMock: {} as ReturnType<
-    typeof import("../helpers/prisma-mock").createPrismaMock
   >,
 }));
 
@@ -16,10 +14,8 @@ vi.mock("googleapis", async () => {
   Object.assign(g, createGoogleMock());
   return { google: g.google };
 });
-vi.mock("@/lib/prisma.server", async () => {
-  const { createPrismaMock } = await import("../helpers/prisma-mock");
-  Object.assign(prismaMock, createPrismaMock());
-  return { prisma: prismaMock };
+vi.mock("@/lib/data/accounts", async () => {
+  return (await import("../helpers/data-mock")).accountsData;
 });
 
 import {
@@ -53,11 +49,11 @@ describe("google-calendar stateful simulation", () => {
     nextId = 1;
     account = buildAccount();
 
-    prismaMock.account.findFirst.mockReset();
-    prismaMock.account.findFirst.mockImplementation(async () => account);
-    prismaMock.account.update.mockReset();
-    prismaMock.account.update.mockImplementation(
-      async ({ data }: { data: Record<string, unknown> }) => {
+    accountsData.findGoogleAccount.mockReset();
+    accountsData.findGoogleAccount.mockImplementation(async () => account);
+    accountsData.updateAccountTokens.mockReset();
+    accountsData.updateAccountTokens.mockImplementation(
+      async (_id: string, data: Record<string, unknown>) => {
         Object.assign(account, data);
         return account;
       },
@@ -198,7 +194,7 @@ describe("google-calendar stateful simulation", () => {
     await expect(deleteGoogleCalendarEvent("user-1", "ge-1")).rejects.toBe(
       revoked,
     );
-    expect(prismaMock.account.update).not.toHaveBeenCalled();
+    expect(accountsData.updateAccountTokens).not.toHaveBeenCalled();
     expect(account.access_token).toBe("access-1");
   });
 });

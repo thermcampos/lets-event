@@ -108,7 +108,7 @@ jobs:
         run: npx prisma migrate deploy
 
       - name: Run integration tests
-        run: npm run test:integration
+        run: npm run test:integration -- --coverage
 
   e2e:
     name: E2E tests (Chromium)

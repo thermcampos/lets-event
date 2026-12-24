@@ -1,8 +1,8 @@
 "use client";
 
-import type { Booking, EventType } from "@prisma/client";
 import { useState } from "react";
 import { ProposedBookingCard } from "@/components/proposed-booking-card";
+import type { Booking, EventType } from "@/lib/data/types";
 
 interface ProposalsSectionProps {
   proposals: (Booking & { eventType: EventType })[];

@@ -1,6 +1,5 @@
 "use client";
 
-import type { Booking, EventType } from "@prisma/client";
 import { format } from "date-fns";
 import { Check, ChevronDown, ChevronUp, MessageSquare, X } from "lucide-react";
 import { useState } from "react";
@@ -8,6 +7,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import type { Booking, EventType } from "@/lib/data/types";
 
 interface ProposedBookingCardProps {
   booking: Booking & { eventType: EventType };

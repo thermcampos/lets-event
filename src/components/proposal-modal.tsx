@@ -1,6 +1,5 @@
 "use client";
 
-import type { EventType } from "@prisma/client";
 import { format, startOfDay } from "date-fns";
 import { CheckCircle } from "lucide-react";
 import { useState } from "react";
@@ -17,6 +16,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import type { EventType } from "@/lib/data/types";
 
 interface ProposalModalProps {
   open: boolean;

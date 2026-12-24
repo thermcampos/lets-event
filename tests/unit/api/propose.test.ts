@@ -1,21 +1,22 @@
 // @vitest-environment node
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { buildBooking, buildEventType, buildUser } from "../helpers/builders";
+import { bookingsData, eventTypesData } from "../helpers/data-mock";
 import { useTestEnv } from "../helpers/env";
-import type { PrismaMock } from "../helpers/prisma-mock";
 import { jsonRequest } from "../helpers/route";
 
-vi.mock("@/lib/prisma.server", async () => {
-  const { createPrismaMock } = await import("../helpers/prisma-mock");
-  return { prisma: createPrismaMock() };
+vi.mock("@/lib/data/bookings", async () => {
+  return (await import("../helpers/data-mock")).bookingsData;
+});
+vi.mock("@/lib/data/event-types", async () => {
+  return (await import("../helpers/data-mock")).eventTypesData;
 });
 vi.mock("@/lib/resend", () => ({ sendProposalReceivedEmail: vi.fn() }));
 
 import { POST } from "@/app/api/bookings/propose/route";
-import { prisma } from "@/lib/prisma.server";
 import { sendProposalReceivedEmail } from "@/lib/resend";
 
-const db = prisma as unknown as PrismaMock;
 const sendEmail = vi.mocked(sendProposalReceivedEmail);
 
 const validBody = {
@@ -40,11 +41,11 @@ describe("POST /api/bookings/propose", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-03-01T00:00:00Z"));
     vi.spyOn(console, "error").mockImplementation(() => {});
-    db.eventType.findUnique.mockResolvedValue({
+    eventTypesData.findActiveEventTypeWithHost.mockResolvedValue({
       ...buildEventType(),
       user: buildUser({ timezone: "America/New_York" }),
     });
-    db.booking.create.mockImplementation(async ({ data }) => ({
+    bookingsData.createBooking.mockImplementation(async (data) => ({
       ...buildBooking(),
       ...data,
       user: buildUser({ timezone: "America/New_York" }),
@@ -63,7 +64,7 @@ describe("POST /api/bookings/propose", () => {
     const res = await post({ ...validBody, [field]: undefined });
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ error: "Missing required fields" });
-    expect(db.booking.create).not.toHaveBeenCalled();
+    expect(bookingsData.createBooking).not.toHaveBeenCalled();
   });
 
   it("returns 400 for a malformed date", async () => {
@@ -79,13 +80,11 @@ describe("POST /api/bookings/propose", () => {
   });
 
   it("returns 404 when the event type is not found or inactive", async () => {
-    db.eventType.findUnique.mockResolvedValue(null);
+    eventTypesData.findActiveEventTypeWithHost.mockResolvedValue(null);
     const res = await post(validBody);
     expect(res.status).toBe(404);
-    expect(db.eventType.findUnique).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: "evt-type-1", active: true },
-      }),
+    expect(eventTypesData.findActiveEventTypeWithHost).toHaveBeenCalledWith(
+      "evt-type-1",
     );
   });
 
@@ -93,7 +92,7 @@ describe("POST /api/bookings/propose", () => {
     const res = await post({ ...validBody, proposedDate: "2026-02-28" });
     expect(res.status).toBe(400);
     expect((await res.json()).error).toMatch(/future/);
-    expect(db.booking.create).not.toHaveBeenCalled();
+    expect(bookingsData.createBooking).not.toHaveBeenCalled();
   });
 
   it("returns 400 when the proposed time equals now", async () => {
@@ -106,7 +105,7 @@ describe("POST /api/bookings/propose", () => {
   it("creates a proposed booking, converting host-timezone time to UTC", async () => {
     const res = await post(validBody);
     expect(res.status).toBe(201);
-    const { data } = db.booking.create.mock.calls[0][0];
+    const [data] = bookingsData.createBooking.mock.calls[0];
     expect(data.startTime).toEqual(new Date("2026-03-10T18:00:00Z"));
     expect(data.endTime).toEqual(new Date("2026-03-10T18:30:00Z"));
     expect(data.status).toBe("proposed");
@@ -117,7 +116,7 @@ describe("POST /api/bookings/propose", () => {
 
   it("stores null for empty notes and proposal message", async () => {
     await post({ ...validBody, guestNotes: "", proposalMessage: undefined });
-    const { data } = db.booking.create.mock.calls[0][0];
+    const [data] = bookingsData.createBooking.mock.calls[0];
     expect(data.guestNotes).toBeNull();
     expect(data.proposalMessage).toBeNull();
   });
@@ -143,7 +142,7 @@ describe("POST /api/bookings/propose", () => {
   });
 
   it("returns 500 when the database throws", async () => {
-    db.booking.create.mockRejectedValue(new Error("db"));
+    bookingsData.createBooking.mockRejectedValue(new Error("db"));
     const res = await post(validBody);
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ error: "Internal server error" });
@@ -161,19 +160,12 @@ describe("POST /api/bookings/propose", () => {
 
   describe("host record is never exposed to the guest (public route)", () => {
     beforeEach(() => {
-      db.booking.create.mockImplementation(async ({ data }) => ({
+      bookingsData.createBooking.mockImplementation(async (data) => ({
         ...buildBooking(),
         ...data,
         user: { ...buildUser(), password: "$2a$10$secret-hash" },
         eventType: buildEventType(),
       }));
-    });
-
-    it("loads only the host fields the route needs", async () => {
-      await post(validBody);
-      expect(db.booking.create.mock.calls[0][0].include.user).toEqual({
-        select: { email: true, timezone: true },
-      });
     });
 
     it("201 response has no user record or password", async () => {

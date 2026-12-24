@@ -1,19 +1,19 @@
 // @vitest-environment node
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { buildEventType } from "../helpers/builders";
+import { bookingsData, eventTypesData } from "../helpers/data-mock";
 import { useTestEnv } from "../helpers/env";
-import type { PrismaMock } from "../helpers/prisma-mock";
 import { getRequest } from "../helpers/route";
 
-vi.mock("@/lib/prisma.server", async () => {
-  const { createPrismaMock } = await import("../helpers/prisma-mock");
-  return { prisma: createPrismaMock() };
+vi.mock("@/lib/data/bookings", async () => {
+  return (await import("../helpers/data-mock")).bookingsData;
+});
+vi.mock("@/lib/data/event-types", async () => {
+  return (await import("../helpers/data-mock")).eventTypesData;
 });
 
 import { GET } from "@/app/api/bookings/week-status/route";
-import { prisma } from "@/lib/prisma.server";
-
-const db = prisma as unknown as PrismaMock;
 
 // The route reads the host's timezone to bucket bookings into weeks.
 const withHost = (eventType: Record<string, unknown>, timezone = "UTC") => ({
@@ -41,27 +41,27 @@ describe("GET /api/bookings/week-status", () => {
   });
 
   it("returns 404 when the event type does not exist", async () => {
-    db.eventType.findUnique.mockResolvedValue(null);
+    eventTypesData.findEventTypeWithHostTimezone.mockResolvedValue(null);
     const res = await GET(getRequest(url()));
     expect(res.status).toBe(404);
   });
 
   it("returns no full weeks when there is no weekly cap", async () => {
-    db.eventType.findUnique.mockResolvedValue(
+    eventTypesData.findEventTypeWithHostTimezone.mockResolvedValue(
       withHost(buildEventType({ maxBookingsPerWeek: null })),
     );
     const res = await GET(getRequest(url()));
     expect(await res.json()).toEqual({ fullWeeks: [] });
-    expect(db.booking.findMany).not.toHaveBeenCalled();
+    expect(bookingsData.listConfirmedStartTimes).not.toHaveBeenCalled();
   });
 
   it("returns only weeks that reached the cap", async () => {
-    db.eventType.findUnique.mockResolvedValue(
+    eventTypesData.findEventTypeWithHostTimezone.mockResolvedValue(
       withHost(
         buildEventType({ maxBookingsPerWeek: 2, maximumNoticeDays: 14 }),
       ),
     );
-    db.booking.findMany.mockResolvedValue([
+    bookingsData.listConfirmedStartTimes.mockResolvedValue([
       { startTime: new Date("2026-03-02T10:00:00Z") },
       { startTime: new Date("2026-03-06T10:00:00Z") },
       { startTime: new Date("2026-03-09T10:00:00Z") }, // next week: only 1
@@ -78,26 +78,26 @@ describe("GET /api/bookings/week-status", () => {
     });
   });
 
-  it("only counts confirmed bookings inside the booking window", async () => {
-    db.eventType.findUnique.mockResolvedValue(
+  it("asks for confirmed bookings inside the booking window", async () => {
+    eventTypesData.findEventTypeWithHostTimezone.mockResolvedValue(
       withHost(
         buildEventType({ maxBookingsPerWeek: 1, maximumNoticeDays: 14 }),
       ),
     );
-    db.booking.findMany.mockResolvedValue([]);
+    bookingsData.listConfirmedStartTimes.mockResolvedValue([]);
     const res = await GET(getRequest(url()));
     expect(await res.json()).toEqual({ fullWeeks: [] });
-    const { where } = db.booking.findMany.mock.calls[0][0];
-    expect(where.status).toBe("confirmed");
-    expect(where.eventTypeId).toBe("evt-type-1");
-    expect(where.startTime.gte).toEqual(new Date("2026-03-01T00:00:00Z"));
-    expect(where.startTime.lt).toEqual(new Date("2026-03-18T12:00:00Z"));
+    expect(bookingsData.listConfirmedStartTimes).toHaveBeenCalledWith(
+      "evt-type-1",
+      new Date("2026-03-01T00:00:00Z"),
+      new Date("2026-03-18T12:00:00Z"),
+    );
   });
 
   it("builds weeks in the host's timezone, not the server's", async () => {
     // Now is Thu 01:00 in Auckland (NZDT, +13), so the host's first week
     // starts Sunday 2026-03-01 00:00 NZDT = 2026-02-28T11:00Z.
-    db.eventType.findUnique.mockResolvedValue(
+    eventTypesData.findEventTypeWithHostTimezone.mockResolvedValue(
       withHost(
         buildEventType({ maxBookingsPerWeek: 2, maximumNoticeDays: 14 }),
         "Pacific/Auckland",
@@ -105,7 +105,7 @@ describe("GET /api/bookings/week-status", () => {
     );
     // Both are Sunday 2026-03-08 in Auckland (but Saturday/Sunday in UTC),
     // so they count towards the host's *second* week.
-    db.booking.findMany.mockResolvedValue([
+    bookingsData.listConfirmedStartTimes.mockResolvedValue([
       { startTime: new Date("2026-03-07T20:00:00Z") },
       { startTime: new Date("2026-03-08T05:00:00Z") },
     ]);
@@ -118,17 +118,17 @@ describe("GET /api/bookings/week-status", () => {
         },
       ],
     });
-    const { where } = db.booking.findMany.mock.calls[0][0];
-    expect(where.startTime.gte).toEqual(new Date("2026-02-28T11:00:00Z"));
+    const [, from] = bookingsData.listConfirmedStartTimes.mock.calls[0];
+    expect(from).toEqual(new Date("2026-02-28T11:00:00Z"));
   });
 
   it("reports every week as full when each reaches the cap", async () => {
-    db.eventType.findUnique.mockResolvedValue(
+    eventTypesData.findEventTypeWithHostTimezone.mockResolvedValue(
       withHost(
         buildEventType({ maxBookingsPerWeek: 1, maximumNoticeDays: 14 }),
       ),
     );
-    db.booking.findMany.mockResolvedValue([
+    bookingsData.listConfirmedStartTimes.mockResolvedValue([
       { startTime: new Date("2026-03-02T10:00:00Z") },
       { startTime: new Date("2026-03-10T10:00:00Z") },
       { startTime: new Date("2026-03-16T10:00:00Z") },
@@ -138,7 +138,9 @@ describe("GET /api/bookings/week-status", () => {
   });
 
   it("returns 500 when the database throws", async () => {
-    db.eventType.findUnique.mockRejectedValue(new Error("db"));
+    eventTypesData.findEventTypeWithHostTimezone.mockRejectedValue(
+      new Error("db"),
+    );
     const res = await GET(getRequest(url()));
     expect(res.status).toBe(500);
     expect(console.error).toHaveBeenCalled();

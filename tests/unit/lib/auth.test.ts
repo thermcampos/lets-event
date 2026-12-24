@@ -1,10 +1,10 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createPrismaMock } from "../helpers/prisma-mock";
 
 const h = vi.hoisted(() => ({
   captured: { config: undefined as any },
   compare: vi.fn(),
+  findUserByEmail: vi.fn(),
 }));
 
 vi.mock("next-auth", () => ({
@@ -29,8 +29,8 @@ vi.mock("bcryptjs", () => ({
   default: { compare: (...args: unknown[]) => h.compare(...args) },
 }));
 
-const prismaMock = createPrismaMock();
-vi.mock("@/lib/prisma.server", () => ({ prisma: prismaMock }));
+vi.mock("@/lib/prisma.server", () => ({ prisma: {} }));
+vi.mock("@/lib/data/users", () => ({ findUserByEmail: h.findUserByEmail }));
 
 async function loadConfig() {
   vi.resetModules();
@@ -102,26 +102,24 @@ describe("auth.ts", () => {
 
     it("returns null when credentials are missing", async () => {
       expect(await authorize(undefined)).toBeNull();
-      expect(prismaMock.user.findUnique).not.toHaveBeenCalled();
+      expect(h.findUserByEmail).not.toHaveBeenCalled();
     });
 
     it("returns null when email or password is empty", async () => {
       expect(await authorize({ email: "", password: "x" })).toBeNull();
       expect(await authorize({ email: "a@b.com" })).toBeNull();
-      expect(prismaMock.user.findUnique).not.toHaveBeenCalled();
+      expect(h.findUserByEmail).not.toHaveBeenCalled();
     });
 
     it("returns null for an unknown user", async () => {
-      prismaMock.user.findUnique.mockResolvedValue(null);
+      h.findUserByEmail.mockResolvedValue(null);
       expect(await authorize({ email: "a@b.com", password: "pw" })).toBeNull();
-      expect(prismaMock.user.findUnique).toHaveBeenCalledWith({
-        where: { email: "a@b.com" },
-      });
+      expect(h.findUserByEmail).toHaveBeenCalledWith("a@b.com");
       expect(h.compare).not.toHaveBeenCalled();
     });
 
     it("returns null when the user has no password hash (OAuth-only)", async () => {
-      prismaMock.user.findUnique.mockResolvedValue({
+      h.findUserByEmail.mockResolvedValue({
         ...dbUser,
         password: null,
       });
@@ -130,14 +128,14 @@ describe("auth.ts", () => {
     });
 
     it("returns null for a wrong password", async () => {
-      prismaMock.user.findUnique.mockResolvedValue(dbUser);
+      h.findUserByEmail.mockResolvedValue(dbUser);
       h.compare.mockResolvedValue(false);
       expect(await authorize({ email: "a@b.com", password: "bad" })).toBeNull();
       expect(h.compare).toHaveBeenCalledWith("bad", "hash");
     });
 
     it("returns the user object without the password hash on success", async () => {
-      prismaMock.user.findUnique.mockResolvedValue(dbUser);
+      h.findUserByEmail.mockResolvedValue(dbUser);
       h.compare.mockResolvedValue(true);
       const result = await authorize({ email: "a@b.com", password: "pw" });
       expect(result).toEqual({

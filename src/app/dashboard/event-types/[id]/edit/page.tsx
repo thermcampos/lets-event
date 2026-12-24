@@ -15,7 +15,7 @@ import {
   deleteEventType as removeEventType,
   updateEventType as saveEventType,
 } from "@/lib/actions/event-types";
-import { prisma } from "@/lib/prisma.server";
+import { findOwnedEventType } from "@/lib/data/event-types";
 import { DeleteButton } from "./delete-button";
 
 export default async function EditEventTypePage({
@@ -31,12 +31,7 @@ export default async function EditEventTypePage({
 
   const { id } = await params;
 
-  const eventType = await prisma.eventType.findUnique({
-    where: {
-      id,
-      userId: session.user.id,
-    },
-  });
+  const eventType = await findOwnedEventType(id, session.user.id);
 
   if (!eventType) {
     notFound();

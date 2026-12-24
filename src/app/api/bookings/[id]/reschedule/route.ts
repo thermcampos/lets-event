@@ -1,13 +1,14 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { canManageBooking, getBookingToken } from "@/lib/booking-access";
 import { buildBookingDescription } from "@/lib/booking-links";
+import { validateBookingWindow } from "@/lib/booking-rules";
 import {
-  ACTIVE_BOOKING_STATUS,
-  overlapsRange,
-  validateBookingWindow,
-} from "@/lib/booking-rules";
+  countActiveBookings,
+  findBookingWithDetails,
+  findOverlappingBooking,
+  rescheduleBooking,
+} from "@/lib/data/bookings";
 import { updateGoogleCalendarEvent } from "@/lib/google-calendar";
-import { prisma } from "@/lib/prisma.server";
 import { sendBookingRescheduledEmail } from "@/lib/resend";
 import { getWeekRange } from "@/lib/week";
 
@@ -27,13 +28,7 @@ export async function POST(
       );
     }
 
-    const booking = await prisma.booking.findUnique({
-      where: { id },
-      include: {
-        user: true,
-        eventType: true,
-      },
-    });
+    const booking = await findBookingWithDetails(id);
 
     if (!booking) {
       return NextResponse.json({ error: "Booking not found" }, { status: 404 });
@@ -68,14 +63,12 @@ export async function POST(
 
     // The new slot must not overlap another booking (the one being moved
     // is excluded, so shifting it by less than its own length is fine)
-    const conflictingBooking = await prisma.booking.findFirst({
-      where: {
-        eventTypeId: booking.eventTypeId,
-        id: { not: id },
-        status: ACTIVE_BOOKING_STATUS,
-        ...overlapsRange(newStartTime, newEndTime),
-      },
-    });
+    const conflictingBooking = await findOverlappingBooking(
+      booking.eventTypeId,
+      newStartTime,
+      newEndTime,
+      id,
+    );
 
     if (conflictingBooking) {
       return NextResponse.json(
@@ -91,14 +84,12 @@ export async function POST(
         booking.user.timezone,
       );
 
-      const weekBookings = await prisma.booking.count({
-        where: {
-          eventTypeId: booking.eventTypeId,
-          id: { not: id },
-          startTime: { gte: weekStart, lt: weekEnd },
-          status: ACTIVE_BOOKING_STATUS,
-        },
-      });
+      const weekBookings = await countActiveBookings(
+        booking.eventTypeId,
+        weekStart,
+        weekEnd,
+        { excludeId: id },
+      );
 
       if (weekBookings >= booking.eventType.maxBookingsPerWeek) {
         return NextResponse.json(
@@ -132,13 +123,10 @@ export async function POST(
     }
 
     // Update booking
-    await prisma.booking.update({
-      where: { id },
-      data: {
-        startTime: newStartTime,
-        endTime: newEndTime,
-        meetLink,
-      },
+    await rescheduleBooking(id, {
+      startTime: newStartTime,
+      endTime: newEndTime,
+      meetLink,
     });
 
     // Send email notification

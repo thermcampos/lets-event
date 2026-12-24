@@ -1,4 +1,3 @@
-import type { Availability, Booking, EventType } from "@prisma/client";
 import {
   addDays,
   addMinutes,
@@ -8,6 +7,7 @@ import {
   startOfDay,
 } from "date-fns";
 import { fromZonedTime, toZonedTime } from "date-fns-tz";
+import type { Availability, Booking, EventType } from "@/lib/data/types";
 
 export interface TimeSlot {
   start: Date;

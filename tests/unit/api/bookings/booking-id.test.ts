@@ -1,21 +1,23 @@
 // @vitest-environment node
+
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET, PATCH } from "@/app/api/bookings/[id]/route";
 import { auth } from "@/auth";
 import { deleteGoogleCalendarEvent } from "@/lib/google-calendar";
-import { prisma as prismaImport } from "@/lib/prisma.server";
 import {
   sendBookingCompletedGuestEmail,
   sendBookingStatusChangedEmail,
 } from "@/lib/resend";
 import { buildBooking, buildUser } from "../../helpers/builders";
-import type { PrismaMock } from "../../helpers/prisma-mock";
+import { bookingsData, usersData } from "../../helpers/data-mock";
 import { getRequest, params } from "../../helpers/route";
 
-vi.mock("@/lib/prisma.server", async () => {
-  const { createPrismaMock } = await import("../../helpers/prisma-mock");
-  return { prisma: createPrismaMock() };
+vi.mock("@/lib/data/bookings", async () => {
+  return (await import("../../helpers/data-mock")).bookingsData;
+});
+vi.mock("@/lib/data/users", async () => {
+  return (await import("../../helpers/data-mock")).usersData;
 });
 vi.mock("@/auth", () => ({ auth: vi.fn() }));
 vi.mock("@/lib/google-calendar", () => ({
@@ -26,7 +28,6 @@ vi.mock("@/lib/resend", () => ({
   sendBookingCompletedGuestEmail: vi.fn(),
 }));
 
-const prisma = prismaImport as unknown as PrismaMock;
 const authMock = auth as unknown as ReturnType<typeof vi.fn>;
 const deleteEvent = vi.mocked(deleteGoogleCalendarEvent);
 const statusEmail = vi.mocked(sendBookingStatusChangedEmail);
@@ -66,24 +67,22 @@ describe("GET /api/bookings/[id]", () => {
       eventTypeId: "evt-type-1",
       eventType: { id: "evt-type-1", duration: 30, title: "30 Minute Meeting" },
     };
-    prisma.booking.findUnique.mockResolvedValue(summary);
+    bookingsData.findBookingSummary.mockResolvedValue(summary);
     const res = await get("booking-1");
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual(summary);
-    expect(prisma.booking.findUnique.mock.calls[0][0].where).toEqual({
-      id: "booking-1",
-    });
+    expect(bookingsData.findBookingSummary).toHaveBeenCalledWith("booking-1");
   });
 
   it("404 when not found", async () => {
-    prisma.booking.findUnique.mockResolvedValue(null);
+    bookingsData.findBookingSummary.mockResolvedValue(null);
     const res = await get("nope");
     expect(res.status).toBe(404);
     expect(await res.json()).toEqual({ error: "Booking not found" });
   });
 
   it("500 when the query throws", async () => {
-    prisma.booking.findUnique.mockRejectedValue(new Error("db down"));
+    bookingsData.findBookingSummary.mockRejectedValue(new Error("db down"));
     const res = await get("b");
     expect(res.status).toBe(500);
     expect(errorSpy).toHaveBeenCalled();
@@ -97,10 +96,10 @@ describe("PATCH /api/bookings/[id]", () => {
     vi.clearAllMocks();
     errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     authMock.mockResolvedValue({ user: { email: "host@example.com" } });
-    prisma.user.findUnique.mockResolvedValue(buildUser());
-    prisma.booking.findFirst.mockResolvedValue(buildBooking());
-    prisma.booking.update.mockImplementation(async ({ data }) =>
-      buildBooking({ ...data }),
+    usersData.findUserByEmail.mockResolvedValue(buildUser());
+    bookingsData.findOwnedBooking.mockResolvedValue(buildBooking());
+    bookingsData.setBookingStatus.mockImplementation(async (_id, status) =>
+      buildBooking({ status }),
     );
     deleteEvent.mockResolvedValue(undefined);
     statusEmail.mockResolvedValue(undefined as never);
@@ -113,7 +112,7 @@ describe("PATCH /api/bookings/[id]", () => {
       authMock.mockResolvedValue(null);
       const res = await patch({ status: "cancelled" });
       expect(res.status).toBe(401);
-      expect(prisma.booking.update).not.toHaveBeenCalled();
+      expect(bookingsData.setBookingStatus).not.toHaveBeenCalled();
     });
 
     it("401 when session has no email", async () => {
@@ -132,21 +131,21 @@ describe("PATCH /api/bookings/[id]", () => {
     });
 
     it("404 when user not found", async () => {
-      prisma.user.findUnique.mockResolvedValue(null);
+      usersData.findUserByEmail.mockResolvedValue(null);
       const res = await patch({ status: "cancelled" });
       expect(res.status).toBe(404);
       expect(await res.json()).toEqual({ error: "User not found" });
     });
 
     it("404 when booking is not owned by the user", async () => {
-      prisma.booking.findFirst.mockResolvedValue(null);
+      bookingsData.findOwnedBooking.mockResolvedValue(null);
       const res = await patch({ status: "cancelled" });
       expect(res.status).toBe(404);
       expect(await res.json()).toEqual({ error: "Booking not found" });
-      expect(prisma.booking.findFirst.mock.calls[0][0].where).toEqual({
-        id: "booking-1",
-        userId: "user-1",
-      });
+      expect(bookingsData.findOwnedBooking).toHaveBeenCalledWith(
+        "booking-1",
+        "user-1",
+      );
     });
   });
 
@@ -161,11 +160,14 @@ describe("PATCH /api/bookings/[id]", () => {
       const res = await patch({ status });
       expect(res.status).toBe(200);
       expect((await res.json()).status).toBe(status);
-      expect(prisma.booking.update.mock.calls[0][0].data).toEqual({ status });
+      expect(bookingsData.setBookingStatus).toHaveBeenCalledWith(
+        "booking-1",
+        status,
+      );
     });
 
     it("sends the host a status-changed email with user timezone", async () => {
-      prisma.user.findUnique.mockResolvedValue(
+      usersData.findUserByEmail.mockResolvedValue(
         buildUser({ timezone: "Europe/Paris" }),
       );
       await patch({ status: "confirmed" });
@@ -184,8 +186,8 @@ describe("PATCH /api/bookings/[id]", () => {
       expect(errorSpy).toHaveBeenCalled();
     });
 
-    it("500 when booking.update throws", async () => {
-      prisma.booking.update.mockRejectedValue(new Error("db down"));
+    it("500 when setBookingStatus throws", async () => {
+      bookingsData.setBookingStatus.mockRejectedValue(new Error("db down"));
       const res = await patch({ status: "confirmed" });
       expect(res.status).toBe(500);
     });
@@ -205,7 +207,7 @@ describe("PATCH /api/bookings/[id]", () => {
 
   describe("Google Calendar deletion on cancel", () => {
     it("deletes the event when cancelled with an event id", async () => {
-      prisma.booking.findFirst.mockResolvedValue(
+      bookingsData.findOwnedBooking.mockResolvedValue(
         buildBooking({ googleCalendarEventId: "g-1" }),
       );
       const res = await patch({ status: "cancelled" });
@@ -214,13 +216,13 @@ describe("PATCH /api/bookings/[id]", () => {
     });
 
     it("still cancels and logs when the Google delete fails", async () => {
-      prisma.booking.findFirst.mockResolvedValue(
+      bookingsData.findOwnedBooking.mockResolvedValue(
         buildBooking({ googleCalendarEventId: "g-1" }),
       );
       deleteEvent.mockRejectedValue(new Error("google down"));
       const res = await patch({ status: "cancelled" });
       expect(res.status).toBe(200);
-      expect(prisma.booking.update).toHaveBeenCalled();
+      expect(bookingsData.setBookingStatus).toHaveBeenCalled();
       expect(errorSpy).toHaveBeenCalled();
     });
 
@@ -230,7 +232,7 @@ describe("PATCH /api/bookings/[id]", () => {
     });
 
     it("skips Google for non-cancel statuses even with an event id", async () => {
-      prisma.booking.findFirst.mockResolvedValue(
+      bookingsData.findOwnedBooking.mockResolvedValue(
         buildBooking({ googleCalendarEventId: "g-1" }),
       );
       await patch({ status: "confirmed" });
@@ -266,7 +268,7 @@ describe("PATCH /api/bookings/[id]", () => {
       });
       expect(res.status).toBe(400);
       expect(await res.json()).toEqual({ error: "Attachment must be a PDF" });
-      expect(prisma.booking.update).not.toHaveBeenCalled();
+      expect(bookingsData.setBookingStatus).not.toHaveBeenCalled();
     });
 
     it("accepts a PDF of exactly 5 MB", async () => {
@@ -286,7 +288,7 @@ describe("PATCH /api/bookings/[id]", () => {
       expect(await res.json()).toEqual({
         error: "PDF must be smaller than 5 MB",
       });
-      expect(prisma.booking.update).not.toHaveBeenCalled();
+      expect(bookingsData.setBookingStatus).not.toHaveBeenCalled();
     });
 
     it("400 when the PDF cannot be read", async () => {

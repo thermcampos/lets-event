@@ -1,6 +1,7 @@
 import { addDays } from "date-fns";
 import { type NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma.server";
+import { listConfirmedStartTimes } from "@/lib/data/bookings";
+import { findEventTypeWithHostTimezone } from "@/lib/data/event-types";
 import { addZonedDays, getWeekRange } from "@/lib/week";
 
 export async function GET(request: NextRequest) {
@@ -15,10 +16,7 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const eventType = await prisma.eventType.findUnique({
-      where: { id: eventTypeId },
-      include: { user: { select: { timezone: true } } },
-    });
+    const eventType = await findEventTypeWithHostTimezone(eventTypeId);
 
     if (!eventType) {
       return NextResponse.json(
@@ -46,17 +44,11 @@ export async function GET(request: NextRequest) {
     }
 
     // Count confirmed bookings per week in one query
-    const bookings = await prisma.booking.findMany({
-      where: {
-        eventTypeId,
-        startTime: {
-          gte: windowStart,
-          lt: maxDate,
-        },
-        status: "confirmed",
-      },
-      select: { startTime: true },
-    });
+    const bookings = await listConfirmedStartTimes(
+      eventTypeId,
+      windowStart,
+      maxDate,
+    );
 
     const fullWeeks: { from: string; to: string }[] = [];
 

@@ -1,14 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { google } from "googleapis";
-import { prisma } from "./prisma.server";
+import { findGoogleAccount, updateAccountTokens } from "./data/accounts";
 
 export async function getGoogleCalendarClient(userId: string) {
-  const account = await prisma.account.findFirst({
-    where: {
-      userId,
-      provider: "google",
-    },
-  });
+  const account = await findGoogleAccount(userId);
 
   // Without a refresh token the connection dies at the first token expiry, so
   // treat it as not connected and let the host reconnect (same rule as
@@ -34,18 +29,15 @@ export async function getGoogleCalendarClient(userId: string) {
   oauth2Client.on("tokens", async (tokens) => {
     if (!tokens.access_token && !tokens.refresh_token) return;
     try {
-      await prisma.account.update({
-        where: { id: account.id },
-        data: {
-          ...(tokens.access_token ? { access_token: tokens.access_token } : {}),
-          ...(tokens.refresh_token
-            ? { refresh_token: tokens.refresh_token }
-            : {}),
-          // Keep the stored expiry when Google doesn't send a new one.
-          ...(tokens.expiry_date
-            ? { expires_at: Math.floor(tokens.expiry_date / 1000) }
-            : {}),
-        },
+      await updateAccountTokens(account.id, {
+        ...(tokens.access_token ? { access_token: tokens.access_token } : {}),
+        ...(tokens.refresh_token
+          ? { refresh_token: tokens.refresh_token }
+          : {}),
+        // Keep the stored expiry when Google doesn't send a new one.
+        ...(tokens.expiry_date
+          ? { expires_at: Math.floor(tokens.expiry_date / 1000) }
+          : {}),
       });
     } catch (error) {
       console.error("Failed to persist refreshed Google tokens:", error);
@@ -180,12 +172,7 @@ export async function deleteGoogleCalendarEvent(
 }
 
 export async function isGoogleCalendarConnected(userId: string) {
-  const account = await prisma.account.findFirst({
-    where: {
-      userId,
-      provider: "google",
-    },
-  });
+  const account = await findGoogleAccount(userId);
 
   // Connected means usable long-term: needs a refresh token as well.
   return !!(account?.access_token && account.refresh_token);

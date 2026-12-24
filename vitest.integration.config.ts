@@ -7,6 +7,14 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["tests/integration/**/*.test.ts"],
+    // Unit tests mock the data layer, so these are what cover it.
+    coverage: {
+      provider: "v8",
+      reporter: ["text"],
+      reportsDirectory: "./coverage/integration",
+      include: ["src/lib/data/**"],
+      thresholds: { statements: 100, branches: 100, functions: 100 },
+    },
   },
   resolve: {
     alias: {

@@ -68,7 +68,7 @@ tasks:
     cmds:
       - docker compose up -d --wait letsevent-db
       - npx prisma migrate deploy
-      - npm run test:integration
+      - npm run test:integration -- --coverage
 
   # Chromium only by default: running all three browsers against `next dev`
   # is too heavy for a small machine. Use test:e2e:all for the full matrix.

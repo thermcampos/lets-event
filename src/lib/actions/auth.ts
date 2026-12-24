@@ -2,7 +2,7 @@ import bcrypt from "bcryptjs";
 import { redirect } from "next/navigation";
 import { AuthError } from "next-auth";
 import { signIn, signOut } from "@/auth";
-import { prisma } from "@/lib/prisma.server";
+import { createUser, findUserByEmailOrUsername } from "@/lib/data/users";
 
 export async function signOutUser() {
   await signOut({ redirectTo: "/" });
@@ -35,11 +35,7 @@ export async function registerUser(formData: FormData) {
   const password = formData.get("password") as string;
 
   // Check if user already exists
-  const existingUser = await prisma.user.findFirst({
-    where: {
-      OR: [{ email }, { username }],
-    },
-  });
+  const existingUser = await findUserByEmailOrUsername(email, username);
 
   if (existingUser) {
     if (existingUser.email === email) {
@@ -52,13 +48,11 @@ export async function registerUser(formData: FormData) {
 
   const hashedPassword = await bcrypt.hash(password, 10);
 
-  await prisma.user.create({
-    data: {
-      name,
-      email,
-      username,
-      password: hashedPassword,
-    },
+  await createUser({
+    name,
+    email,
+    username,
+    password: hashedPassword,
   });
 
   redirect("/login?success=registered");

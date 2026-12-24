@@ -9,9 +9,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/auth", () => ({ auth: mocks.auth }));
 vi.mock("@vercel/blob", () => ({ put: mocks.put }));
-vi.mock("@/lib/prisma.server", () => ({
-  prisma: { user: { update: mocks.userUpdate } },
-}));
+vi.mock("@/lib/data/users", () => ({ updateUser: mocks.userUpdate }));
 
 import { POST } from "@/app/api/upload/avatar/route";
 
@@ -90,9 +88,8 @@ describe("POST /api/upload/avatar", () => {
       access: "public",
       addRandomSuffix: false,
     });
-    expect(mocks.userUpdate).toHaveBeenCalledWith({
-      where: { id: "user-1" },
-      data: { image: "https://blob.test/avatars/user-1" },
+    expect(mocks.userUpdate).toHaveBeenCalledWith("user-1", {
+      image: "https://blob.test/avatars/user-1",
     });
   });
 

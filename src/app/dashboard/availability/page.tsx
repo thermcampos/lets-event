@@ -7,7 +7,7 @@ import {
   deleteAvailability,
   saveAvailability,
 } from "@/lib/actions/availability";
-import { prisma } from "@/lib/prisma.server";
+import { listAvailability } from "@/lib/data/availability";
 
 const DAYS_OF_WEEK = [
   { value: 0, label: "Sunday" },
@@ -18,13 +18,6 @@ const DAYS_OF_WEEK = [
   { value: 5, label: "Friday" },
   { value: 6, label: "Saturday" },
 ];
-
-async function getAvailability(userId: string) {
-  return await prisma.availability.findMany({
-    where: { userId },
-    orderBy: { dayOfWeek: "asc" },
-  });
-}
 
 async function handleSaveAvailability(formData: FormData) {
   "use server";
@@ -39,11 +32,11 @@ async function handleDeleteAvailability(formData: FormData) {
 export default async function AvailabilityPage() {
   const session = await auth();
 
-  if (!session?.user) {
+  if (!session?.user?.id) {
     redirect("/login");
   }
 
-  const availability = await getAvailability(session.user.id);
+  const availability = await listAvailability(session.user.id);
 
   return (
     <div>

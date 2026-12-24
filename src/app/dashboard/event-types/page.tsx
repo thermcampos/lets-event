@@ -11,24 +11,19 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { deleteEventType } from "@/lib/actions/event-types";
-import { prisma } from "@/lib/prisma.server";
+import { listEventTypes } from "@/lib/data/event-types";
+import { findUserProfile } from "@/lib/data/users";
 
 export default async function EventTypesPage() {
   const session = await auth();
 
-  if (!session?.user) {
+  if (!session?.user?.id) {
     return null;
   }
 
-  const eventTypes = await prisma.eventType.findMany({
-    where: { userId: session.user.id },
-    orderBy: { createdAt: "desc" },
-  });
+  const eventTypes = await listEventTypes(session.user.id);
 
-  const user = await prisma.user.findUnique({
-    where: { id: session.user.id },
-    select: { username: true },
-  });
+  const user = await findUserProfile(session.user.id);
 
   return (
     <>

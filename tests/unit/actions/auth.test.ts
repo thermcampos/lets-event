@@ -20,8 +20,9 @@ vi.mock("@/auth", () => ({ signIn: mocks.signIn, signOut: mocks.signOut }));
 vi.mock("next/navigation", () => ({ redirect: mocks.redirect }));
 vi.mock("next-auth", () => ({ AuthError: mocks.AuthError }));
 vi.mock("bcryptjs", () => ({ default: { hash: mocks.hash } }));
-vi.mock("@/lib/prisma.server", () => ({
-  prisma: { user: { findFirst: mocks.findFirst, create: mocks.create } },
+vi.mock("@/lib/data/users", () => ({
+  findUserByEmailOrUsername: mocks.findFirst,
+  createUser: mocks.create,
 }));
 
 import { loginUser, registerUser, signOutUser } from "@/lib/actions/auth";
@@ -83,17 +84,13 @@ describe("registerUser", () => {
     await expect(registerUser(fields)).rejects.toThrow(
       "REDIRECT:/login?success=registered",
     );
-    expect(mocks.findFirst).toHaveBeenCalledWith({
-      where: { OR: [{ email: "a@x.com" }, { username: "ann" }] },
-    });
+    expect(mocks.findFirst).toHaveBeenCalledWith("a@x.com", "ann");
     expect(mocks.hash).toHaveBeenCalledWith("pw", 10);
     expect(mocks.create).toHaveBeenCalledWith({
-      data: {
-        name: "Ann",
-        email: "a@x.com",
-        username: "ann",
-        password: "hashed",
-      },
+      name: "Ann",
+      email: "a@x.com",
+      username: "ann",
+      password: "hashed",
     });
   });
 

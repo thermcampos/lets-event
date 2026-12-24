@@ -22,6 +22,8 @@ export default defineConfig({
       ],
       exclude: [
         "src/lib/prisma*.ts",
+        // Queries; covered by the integration tests against a real database.
+        "src/lib/data/**",
         "**/*.d.ts",
         "src/components/ui/**",
         // 3-line re-export of the NextAuth `handlers`; nothing to unit test.

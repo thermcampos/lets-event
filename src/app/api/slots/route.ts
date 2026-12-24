@@ -1,7 +1,7 @@
 import { fromZonedTime } from "date-fns-tz";
 import { type NextRequest, NextResponse } from "next/server";
-import { ACTIVE_BOOKING_STATUS } from "@/lib/booking-rules";
-import { prisma } from "@/lib/prisma.server";
+import { countActiveBookings, listActiveBookings } from "@/lib/data/bookings";
+import { findEventTypeWithHostAvailability } from "@/lib/data/event-types";
 import { getAvailableSlots } from "@/lib/slots";
 import { getWeekRange } from "@/lib/week";
 
@@ -20,16 +20,7 @@ export async function GET(request: NextRequest) {
     }
 
     // Get event type with user availability
-    const eventType = await prisma.eventType.findUnique({
-      where: { id: eventTypeId },
-      include: {
-        user: {
-          include: {
-            availability: true,
-          },
-        },
-      },
-    });
+    const eventType = await findEventTypeWithHostAvailability(eventTypeId);
 
     if (!eventType) {
       return NextResponse.json(
@@ -61,30 +52,23 @@ export async function GET(request: NextRequest) {
         timezone,
       );
 
-      const weekBookings = await prisma.booking.count({
-        where: {
-          eventTypeId: eventType.id,
-          startTime: { gte: weekStart, lt: weekEnd },
-          status: ACTIVE_BOOKING_STATUS,
-          ...(excludeBookingId ? { id: { not: excludeBookingId } } : {}),
-        },
-      });
+      const weekBookings = await countActiveBookings(
+        eventType.id,
+        weekStart,
+        weekEnd,
+        { excludeId: excludeBookingId },
+      );
 
       if (weekBookings >= eventType.maxBookingsPerWeek) {
         return NextResponse.json({ slots: [] });
       }
     }
 
-    const existingBookings = await prisma.booking.findMany({
-      where: {
-        eventTypeId: eventType.id,
-        startTime: {
-          gte: startOfDate,
-          lt: endOfDate,
-        },
-        status: ACTIVE_BOOKING_STATUS,
-      },
-    });
+    const existingBookings = await listActiveBookings(
+      eventType.id,
+      startOfDate,
+      endOfDate,
+    );
 
     // Calculate available slots
     const slots = getAvailableSlots(date, eventType, existingBookings);

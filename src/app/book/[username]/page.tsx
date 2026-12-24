@@ -10,7 +10,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { prisma } from "@/lib/prisma.server";
+import { findUserWithActiveEventTypes } from "@/lib/data/users";
 
 interface BookingPageProps {
   params: Promise<{
@@ -21,15 +21,7 @@ interface BookingPageProps {
 export default async function BookingPage({ params }: BookingPageProps) {
   const { username } = await params;
 
-  const user = await prisma.user.findUnique({
-    where: { username },
-    include: {
-      eventTypes: {
-        where: { active: true },
-        orderBy: { createdAt: "asc" },
-      },
-    },
-  });
+  const user = await findUserWithActiveEventTypes(username);
 
   if (!user) {
     notFound();
