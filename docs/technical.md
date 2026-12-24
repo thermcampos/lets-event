@@ -177,10 +177,7 @@ npm install
 docker-compose up -d
 
 # Run migrations
-npx prisma migrate dev
-
-# Generate Prisma client
-npx prisma generate
+npm run db:migrate
 
 # Start dev server
 npm run dev
@@ -200,14 +197,13 @@ npx playwright test --ui
 
 ### Database Management
 ```bash
-# Create new migration
-npx prisma migrate dev --name your_migration_name
-
-# Reset database
-npx prisma migrate reset
+# After editing prisma/schema.prisma
+npm run contract:emit
+npm run migration:plan -- --name your_migration_name
+npm run db:migrate
 
 # Open Prisma Studio
-npx prisma studio
+npm run db:studio
 ```
 
 ## Code Quality

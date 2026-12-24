@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { prisma } from "@/lib/prisma.server";
+import { db } from "@/lib/prisma.server";
 import {
   createDbUser,
   deleteDbUser,
@@ -17,32 +17,28 @@ test.describe("Public Booking Flow", () => {
     testUserId = user.id;
     testUsername = user.username;
 
-    await prisma.availability.createMany({
-      data: [
-        {
-          userId: testUserId,
-          dayOfWeek: 1,
-          startTime: "09:00",
-          endTime: "17:00",
-        },
-        {
-          userId: testUserId,
-          dayOfWeek: 2,
-          startTime: "09:00",
-          endTime: "17:00",
-        },
-      ],
-    });
-
-    const eventType = await prisma.eventType.create({
-      data: {
+    await db.orm.public.Availability.createAndCount([
+      {
         userId: testUserId,
-        title: "Test Meeting",
-        slug: `test-meeting-${uniqueId()}`,
-        description: "A test meeting for E2E tests",
-        duration: 30,
-        active: true,
+        dayOfWeek: 1,
+        startTime: "09:00",
+        endTime: "17:00",
       },
+      {
+        userId: testUserId,
+        dayOfWeek: 2,
+        startTime: "09:00",
+        endTime: "17:00",
+      },
+    ]);
+
+    const eventType = await db.orm.public.EventType.create({
+      userId: testUserId,
+      title: "Test Meeting",
+      slug: `test-meeting-${uniqueId()}`,
+      description: "A test meeting for E2E tests",
+      duration: 30,
+      active: true,
     });
     testEventTypeSlug = eventType.slug;
   });

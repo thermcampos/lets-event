@@ -1,12 +1,16 @@
-import { prisma } from "@/lib/prisma.server";
+import { and } from "@prisma/orm-postgres/orm-client";
+import { db } from "@/lib/prisma.server";
+import { found, withParent } from "./found";
 import type { BookingStatus } from "./types";
+
+const bookings = db.orm.public.Booking;
 
 /**
  * The only host (`User`) fields booking routes need to read (notification
  * email address and timezone). Never `include: { user: true }` for a response:
  * that loads the whole row, including the password hash.
  */
-const hostSelect = { email: true, timezone: true } as const;
+const hostSelect = ["email", "timezone"] as const;
 
 /**
  * `status` filter for bookings that still occupy time and count toward the
@@ -14,9 +18,7 @@ const hostSelect = { email: true, timezone: true } as const;
  * pending (proposed) ones hold the slot. Every count and conflict check here
  * uses it so the definitions can't drift apart.
  */
-const ACTIVE: { notIn: BookingStatus[] } = {
-  notIn: ["cancelled", "declined"],
-};
+const RELEASED: BookingStatus[] = ["cancelled", "declined"];
 
 /** An active booking of the event type overlapping [start, end). */
 export function findOverlappingBooking(
@@ -25,40 +27,41 @@ export function findOverlappingBooking(
   end: Date,
   excludeId?: string,
 ) {
-  return prisma.booking.findFirst({
-    where: {
-      eventTypeId,
-      ...(excludeId ? { id: { not: excludeId } } : {}),
-      status: ACTIVE,
-      startTime: { lt: end },
-      endTime: { gt: start },
-    },
-  });
+  return bookings
+    .where({ eventTypeId })
+    .where((b) =>
+      and(b.status.notIn(RELEASED), b.startTime.lt(end), b.endTime.gt(start)),
+    )
+    .with((q) => excludeId && q.where((b) => b.id.neq(excludeId)))
+    .first();
+}
+
+function activeStartingIn(eventTypeId: string, from: Date, to: Date) {
+  return bookings
+    .where({ eventTypeId })
+    .where((b) =>
+      and(b.status.notIn(RELEASED), b.startTime.gte(from), b.startTime.lt(to)),
+    );
 }
 
 /** Active bookings of the event type starting in [from, to). */
-export function countActiveBookings(
+export async function countActiveBookings(
   eventTypeId: string,
   from: Date,
   to: Date,
   only: { userId?: string; excludeId?: string } = {},
 ) {
-  return prisma.booking.count({
-    where: {
-      eventTypeId,
-      ...(only.userId ? { userId: only.userId } : {}),
-      ...(only.excludeId ? { id: { not: only.excludeId } } : {}),
-      startTime: { gte: from, lt: to },
-      status: ACTIVE,
-    },
-  });
+  const { userId, excludeId } = only;
+  const { total } = await activeStartingIn(eventTypeId, from, to)
+    .with((q) => userId && q.where({ userId }))
+    .with((q) => excludeId && q.where((b) => b.id.neq(excludeId)))
+    .aggregate((a) => ({ total: a.count() }));
+  return total;
 }
 
 /** Active bookings of the event type starting in [from, to). */
 export function listActiveBookings(eventTypeId: string, from: Date, to: Date) {
-  return prisma.booking.findMany({
-    where: { eventTypeId, startTime: { gte: from, lt: to }, status: ACTIVE },
-  });
+  return activeStartingIn(eventTypeId, from, to).all();
 }
 
 export function listConfirmedStartTimes(
@@ -66,72 +69,68 @@ export function listConfirmedStartTimes(
   from: Date,
   to: Date,
 ) {
-  return prisma.booking.findMany({
-    where: {
-      eventTypeId,
-      startTime: { gte: from, lt: to },
-      status: "confirmed",
-    },
-    select: { startTime: true },
-  });
+  return bookings
+    .where({ eventTypeId, status: "confirmed" })
+    .where((b) => and(b.startTime.gte(from), b.startTime.lt(to)))
+    .select("startTime")
+    .all();
 }
 
 /** Every booking of a host, ordered by start time. */
 export function listBookings(userId: string, order: "asc" | "desc") {
-  return prisma.booking.findMany({
-    where: { userId },
-    include: { eventType: true },
-    orderBy: { startTime: order },
-  });
+  return bookings
+    .where({ userId })
+    .include("eventType")
+    .orderBy((b) => (order === "asc" ? b.startTime.asc() : b.startTime.desc()))
+    .all();
 }
 
 /** A host's most recently created bookings. */
 export function listRecentBookings(userId: string, limit: number) {
-  return prisma.booking.findMany({
-    where: { userId },
-    include: { eventType: true },
-    orderBy: { createdAt: "desc" },
-    take: limit,
-  });
+  return bookings
+    .where({ userId })
+    .include("eventType")
+    .orderBy((b) => b.createdAt.desc())
+    .limit(limit)
+    .all();
 }
 
-export function countBookings(userId: string) {
-  return prisma.booking.count({ where: { userId } });
+export async function countBookings(userId: string) {
+  const { total } = await bookings
+    .where({ userId })
+    .aggregate((a) => ({ total: a.count() }));
+  return total;
 }
 
 /** What the public reschedule and cancel pages may see of a booking. */
 export function findBookingSummary(id: string) {
-  return prisma.booking.findUnique({
-    where: { id },
-    select: {
-      id: true,
-      status: true,
-      eventTypeId: true,
-      eventType: { select: { id: true, duration: true, title: true } },
-    },
-  });
+  return bookings
+    .select("id", "status", "eventTypeId")
+    .include("eventType", (eventType) =>
+      eventType.select("id", "duration", "title"),
+    )
+    .first({ id });
 }
 
 /** Includes the whole host row: never send the result to a client. */
-export function findBookingWithDetails(id: string) {
-  return prisma.booking.findUnique({
-    where: { id },
-    include: { user: true, eventType: true },
-  });
+export async function findBookingWithDetails(id: string) {
+  const row = await bookings.include("user").include("eventType").first({ id });
+  return row && withParent(withParent(row, "user"), "eventType");
 }
 
 export function findOwnedBooking(id: string, userId: string) {
-  return prisma.booking.findFirst({ where: { id, userId } });
+  return bookings.first({ id, userId });
 }
 
-export function findOwnedBookingWithHost(id: string, userId: string) {
-  return prisma.booking.findFirst({
-    where: { id, userId },
-    include: { eventType: true, user: { select: hostSelect } },
-  });
+export async function findOwnedBookingWithHost(id: string, userId: string) {
+  const row = await bookings
+    .include("eventType")
+    .include("user", (user) => user.select(...hostSelect))
+    .first({ id, userId });
+  return row && withParent(withParent(row, "user"), "eventType");
 }
 
-export function createBooking(data: {
+export async function createBooking(data: {
   eventTypeId: string;
   userId: string;
   guestName: string;
@@ -142,47 +141,49 @@ export function createBooking(data: {
   endTime: Date;
   status: "confirmed" | "proposed";
 }) {
-  return prisma.booking.create({
-    data,
-    include: { eventType: true, user: { select: hostSelect } },
-  });
+  const row = await bookings
+    .include("eventType")
+    .include("user", (user) => user.select(...hostSelect))
+    .create(data);
+  return withParent(withParent(row, "user"), "eventType");
 }
 
 /** Rejects when there is no such booking. */
-export function setCalendarEvent(
+export async function setCalendarEvent(
   id: string,
   calendar: {
     googleCalendarEventId: string | null;
     meetLink: string | null;
   },
 ) {
-  return prisma.booking.update({ where: { id }, data: calendar });
+  return found(await bookings.where({ id }).updateFirst(calendar), "Booking");
 }
 
 /** Rejects when there is no such booking. */
-export function setBookingStatus(id: string, status: BookingStatus) {
-  return prisma.booking.update({
-    where: { id },
-    data: { status },
-    include: { eventType: true },
-  });
+export async function setBookingStatus(id: string, status: BookingStatus) {
+  return found(
+    await bookings.include("eventType").where({ id }).updateFirst({ status }),
+    "Booking",
+  );
 }
 
 /** Rejects when there is no such booking. */
-export function declineBooking(id: string) {
-  return prisma.booking.update({
-    where: { id },
-    data: { status: "declined", respondedAt: new Date() },
-    include: { eventType: true },
-  });
+export async function declineBooking(id: string) {
+  return found(
+    await bookings
+      .include("eventType")
+      .where({ id })
+      .updateFirst({ status: "declined", respondedAt: new Date() }),
+    "Booking",
+  );
 }
 
 /** Rejects when there is no such booking. */
-export function rescheduleBooking(
+export async function rescheduleBooking(
   id: string,
   data: { startTime: Date; endTime: Date; meetLink: string | null },
 ) {
-  return prisma.booking.update({ where: { id }, data });
+  return found(await bookings.where({ id }).updateFirst(data), "Booking");
 }
 
 /**
@@ -198,23 +199,27 @@ export function confirmProposal(proposal: {
 }) {
   const { id, eventTypeId, startTime, endTime } = proposal;
 
-  return prisma.$transaction(async (tx) => {
-    const conflict = await tx.booking.findFirst({
-      where: {
-        id: { not: id },
-        eventTypeId,
-        status: { in: ["confirmed", "proposed"] },
-        startTime: { lt: endTime },
-        endTime: { gt: startTime },
-      },
-    });
+  return db.transaction(async (tx) => {
+    const conflict = await tx.orm.public.Booking.where({ eventTypeId })
+      .where((b) =>
+        and(
+          b.id.neq(id),
+          b.status.in(["confirmed", "proposed"]),
+          b.startTime.lt(endTime),
+          b.endTime.gt(startTime),
+        ),
+      )
+      .first();
 
     if (conflict) return null;
 
-    return tx.booking.update({
-      where: { id },
-      data: { status: "confirmed", respondedAt: new Date() },
-      include: { eventType: true, user: { select: hostSelect } },
-    });
+    const row = found(
+      await tx.orm.public.Booking.include("eventType")
+        .include("user", (user) => user.select(...hostSelect))
+        .where({ id })
+        .updateFirst({ status: "confirmed", respondedAt: new Date() }),
+      "Booking",
+    );
+    return withParent(withParent(row, "user"), "eventType");
   });
 }

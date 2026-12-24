@@ -1,15 +1,13 @@
-import { PrismaAdapter } from "@auth/prisma-adapter";
 import type { AdapterAccount, AdapterUser } from "next-auth/adapters";
 import type { Client } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { prisma } from "@/lib/prisma.server";
+import { authAdapter } from "@/lib/auth-adapter";
+import { db as orm } from "@/lib/prisma.server";
 import { connect, deleteUsers, uniqueEmail } from "./db";
 
-// The methods Auth.js reaches with JWT sessions (issue #103). A replacement
-// adapter must pass these unchanged: only this line should differ.
-const adapter = PrismaAdapter(prisma) as Required<
-  ReturnType<typeof PrismaAdapter>
->;
+// The methods Auth.js reaches with JWT sessions. These tests passed against
+// PrismaAdapter on Prisma 7 before the custom adapter replaced it.
+const adapter = authAdapter as Required<typeof authAdapter>;
 
 let db: Client;
 const userIds: string[] = [];
@@ -24,7 +22,7 @@ afterEach(async () => {
 
 afterAll(async () => {
   await db.end();
-  await prisma.$disconnect();
+  await orm.close();
 });
 
 /** What @auth/core passes on a first Google sign-up, throwaway id included. */
@@ -121,6 +119,22 @@ describe("linkAccount and getUserByAccount", () => {
         providerAccountId: account.providerAccountId,
       }),
     ).toMatchObject({ id: user.id, email: user.email });
+  });
+
+  it("ignores extra fields a provider returns", async () => {
+    const user = await createUser();
+
+    await adapter.linkAccount({
+      ...googleAccount(user.id),
+      refresh_token_expires_in: 604_799,
+    });
+
+    expect(
+      await adapter.getUserByAccount({
+        provider: "google",
+        providerAccountId: `g-${user.id}`,
+      }),
+    ).toMatchObject({ id: user.id });
   });
 
   it("returns null unless provider and account id both match", async () => {

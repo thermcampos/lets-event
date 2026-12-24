@@ -24,7 +24,7 @@ cp .env.example .env
 docker-compose up -d
 
 # Run migrations
-npx prisma db push
+npm run db:migrate
 
 # Start development server
 npm run dev
@@ -58,7 +58,7 @@ Visit: http://localhost:3000
 
 - **Framework**: Next.js 16 (App Router with Turbopack)
 - **Language**: TypeScript 5
-- **Database**: PostgreSQL 16 + Prisma 7
+- **Database**: PostgreSQL 16 + Prisma ORM 8
 - **Auth**: NextAuth v5 (Credentials + Google OAuth)
 - **Integrations**: Google Calendar API (auto event creation + Meet links)
 - **UI**: Tailwind CSS 4 + shadcn/ui

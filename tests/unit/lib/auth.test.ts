@@ -22,14 +22,11 @@ vi.mock("next-auth/providers/credentials", () => ({
     options,
   }),
 }));
-vi.mock("@auth/prisma-adapter", () => ({
-  PrismaAdapter: vi.fn(() => ({ adapter: true })),
-}));
+vi.mock("@/lib/auth-adapter", () => ({ authAdapter: { adapter: true } }));
 vi.mock("bcryptjs", () => ({
   default: { compare: (...args: unknown[]) => h.compare(...args) },
 }));
 
-vi.mock("@/lib/prisma.server", () => ({ prisma: {} }));
 vi.mock("@/lib/data/users", () => ({ findUserByEmail: h.findUserByEmail }));
 
 async function loadConfig() {
@@ -78,7 +75,7 @@ describe("auth.ts", () => {
   });
 
   describe("config", () => {
-    it("uses the prisma adapter and spreads authConfig", async () => {
+    it("uses the auth adapter and spreads authConfig", async () => {
       const config = await loadConfig();
       expect(config.adapter).toEqual({ adapter: true });
       expect(config.session).toEqual({ strategy: "jwt" });

@@ -8,6 +8,8 @@ type MockOf<T> = Record<keyof T, Mock>;
 
 export const accountsData: MockOf<typeof import("@/lib/data/accounts")> = {
   findGoogleAccount: vi.fn(),
+  findUserByAccount: vi.fn(),
+  createAccount: vi.fn(),
   updateAccountTokens: vi.fn(),
   deleteGoogleAccounts: vi.fn(),
 };
@@ -45,6 +47,7 @@ export const eventTypesData: MockOf<typeof import("@/lib/data/event-types")> = {
 };
 
 export const usersData: MockOf<typeof import("@/lib/data/users")> = {
+  findUserById: vi.fn(),
   findUserByEmail: vi.fn(),
   findUserByUsername: vi.fn(),
   findUserByEmailOrUsername: vi.fn(),
@@ -53,5 +56,6 @@ export const usersData: MockOf<typeof import("@/lib/data/users")> = {
   findUserWithAvailability: vi.fn(),
   isUsernameTaken: vi.fn(),
   createUser: vi.fn(),
+  createOAuthUser: vi.fn(),
   updateUser: vi.fn(),
 };

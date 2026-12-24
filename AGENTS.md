@@ -18,7 +18,7 @@ Let's Event is a Calendly-like scheduling application built with Next.js 16, fea
 |----------|------------|
 | Framework | Next.js 16 (App Router) |
 | Language | TypeScript 5 |
-| Database | PostgreSQL 16 + Prisma 7 |
+| Database | PostgreSQL (16 locally) + Prisma ORM 8 |
 | Auth | NextAuth v5 (Credentials + Google OAuth) |
 | UI | Tailwind CSS 4 + shadcn/ui |
 | Testing | Playwright (E2E) + Vitest (Unit) |
@@ -33,12 +33,13 @@ npm run dev              # Start dev server (Turbopack)
 
 # Build & Deploy
 npm run build            # Production build
-npm run vercel-build     # Prisma migrate + generate + build
-npm run postinstall      # Prisma generate (runs automatically)
+npm run vercel-build     # Apply migrations + build
 
 # Database
-npm run db:push          # Push schema changes (dev)
-npm run db:migrate       # Run migrations
+npm run contract:emit    # Regenerate src/prisma after editing the schema
+npm run migration:plan   # Plan a migration (-- --name <description>)
+npm run db:migrate       # Apply migrations
+npm run db:update        # Push the contract without a migration (throwaway DBs only)
 npm run db:studio        # Open Prisma Studio
 npm run db:seed          # Seed database
 
@@ -82,18 +83,21 @@ src/                     # All application code (@/* alias -> src/*)
     └── *.tsx              # App components (booking-form, etc.)
 
   lib/
-    ├── prisma.ts          # Server-side Prisma client import (re-exports from prisma.server)
-    ├── prisma.server.ts   # Prisma client with pg adapter (DO NOT import in middleware/client)
+    ├── prisma.server.ts   # Prisma client on a pg Pool (DO NOT import in middleware/client)
+    ├── auth-adapter.ts    # Auth.js adapter, built on the data layer
     ├── actions/           # Server action bodies (importable, unit-tested); pages hold thin "use server" wrappers
-    ├── data/              # Every database query; the only code that uses the ORM (except auth adapter)
+    ├── data/              # Every database query; the only code that uses the ORM
     ├── slots.ts           # Slot calculation logic
     ├── google-calendar.ts # Google Calendar API integration
     ├── resend.ts          # Email sending
     └── utils.ts           # cn() helper for Tailwind
 
+  prisma/                # Generated contract.json + contract.d.ts (never hand-edit)
+
 prisma/
-  ├── schema.prisma      # Database schema
-  └── migrations/        # Database migrations
+  └── schema.prisma      # Database schema, the source of the contract
+
+migrations/            # Prisma 8 migrations and the `db` ref
 
 tests/
   ├── e2e/               # Playwright E2E tests
@@ -111,15 +115,36 @@ Inside `src/lib/data`, use the server client:
 
 ```typescript
 // src/lib/data/*
-import { prisma } from "@/lib/prisma.server";
+import { db } from "@/lib/prisma.server";
 
-// Do NOT import prisma in:
-// - middleware.ts (use auth from @/auth instead)
+const users = db.orm.public.User;
+users.first({ id }); // null when nothing matches
+
+// Do NOT import db in:
+// - proxy.ts (use auth from @/auth instead)
 // - Client components
 // - Edge runtime
 ```
 
-The `lib/prisma.server.ts` uses `pg` Pool adapter which requires Node.js runtime. Middleware uses edge runtime.
+`lib/prisma.server.ts` uses a `pg` Pool, which requires the Node.js runtime.
+
+Prisma 8 traps (handled in `src/lib/data`; keep it that way):
+- `updateFirst` and `deleteFirst` resolve to `null` when nothing matches: wrap them in `found()`.
+- An `undefined` value in a filter object throws.
+- Included parent relations are typed as nullable: narrow them with `withParent()`.
+
+API reference: `node_modules/@prisma/orm-postgres/skills/prisma-8/references/`.
+
+### Schema changes and migrations
+
+1. Edit `prisma/schema.prisma`
+2. `npm run contract:emit`
+3. `npm run migration:plan -- --name <description>`
+4. `npm run db:migrate` (also moves `migrations/app/refs/db.json` forward)
+5. Commit the schema, `src/prisma` and `migrations`. Never hand-edit the last two.
+
+A database created by Prisma 7 must be adopted once before it can be migrated:
+`npx prisma db sign --no-advance-ref` (with `DATABASE_URL` pointing at it).
 
 ### Google Calendar Integration
 
@@ -256,8 +281,8 @@ RESEND_API_KEY=""
 ## CI/CD Pipeline
 
 GitHub Actions (`.github/workflows/ci.yml`, pull requests to `main`):
-1. **Build job**: typecheck, lint, unit tests with coverage, build
-2. **Integration job**: apply migrations to a Postgres service, run `npm run test:integration`
+1. **Build job**: contract and migration checks, typecheck, lint, unit tests with coverage, build
+2. **Integration job**: apply migrations to a Postgres service, `db verify`, run `npm run test:integration`
 3. **E2E job**: apply migrations to a Postgres service, run Playwright on Chromium
 
 Node is pinned to 24.x (`package.json` `engines`, `.node-version`).
@@ -279,10 +304,7 @@ Node is pinned to 24.x (`package.json` `engines`, `.node-version`).
 npx shadcn add [component-name]
 ```
 
-**Create a database migration:**
-```bash
-npx prisma migrate dev --name [description]
-```
+**Change the database schema:** see "Schema changes and migrations" above.
 
 ## Resources
 

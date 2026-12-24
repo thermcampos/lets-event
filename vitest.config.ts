@@ -47,6 +47,7 @@ export default defineConfig({
         "src/lib/actions/**": { lines: 97, branches: 90 },
         "src/auth.config.ts": { lines: 100 },
         "src/auth.ts": { lines: 97 },
+        "src/lib/auth-adapter.ts": { lines: 100, functions: 100 },
         "src/proxy.ts": { lines: 97 },
       },
     },

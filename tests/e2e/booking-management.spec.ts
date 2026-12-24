@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { prisma } from "@/lib/prisma.server";
+import { db } from "@/lib/prisma.server";
 import { createDbUser, deleteDbUser, login, uniqueId } from "./helpers";
 
 // Each test gets its own user: a shared one raced across parallel
@@ -12,27 +12,23 @@ test.beforeEach(async () => {
 
   const tomorrow = new Date();
   tomorrow.setDate(tomorrow.getDate() + 1);
-  await prisma.availability.create({
-    data: {
-      userId: user.id,
-      dayOfWeek: tomorrow.getDay(),
-      startTime: "09:00",
-      endTime: "17:00",
-    },
+  await db.orm.public.Availability.create({
+    userId: user.id,
+    dayOfWeek: tomorrow.getDay(),
+    startTime: "09:00",
+    endTime: "17:00",
   });
 
-  const eventType = await prisma.eventType.create({
-    data: {
-      userId: user.id,
-      title: "Test Meeting",
-      slug: `test-meeting-${uniqueId()}`,
-      description: "A test meeting for booking management",
-      duration: 30,
-      active: true,
-      minimumNoticeHours: 1,
-      maximumNoticeDays: 14,
-      maxBookingsPerWeek: 10,
-    },
+  const eventType = await db.orm.public.EventType.create({
+    userId: user.id,
+    title: "Test Meeting",
+    slug: `test-meeting-${uniqueId()}`,
+    description: "A test meeting for booking management",
+    duration: 30,
+    active: true,
+    minimumNoticeHours: 1,
+    maximumNoticeDays: 14,
+    maxBookingsPerWeek: 10,
   });
   eventTypeId = eventType.id;
 });
@@ -47,17 +43,15 @@ async function createBooking(daysAhead: number, hour: number, guest: string) {
   start.setHours(hour, 0, 0, 0);
   const end = new Date(start.getTime() + 30 * 60000);
 
-  return prisma.booking.create({
-    data: {
-      eventTypeId,
-      userId: user.id,
-      guestName: guest,
-      guestEmail: `${guest.toLowerCase().replace(/\s+/g, "-")}@example.com`,
-      guestNotes: "Test notes",
-      startTime: start,
-      endTime: end,
-      status: "confirmed",
-    },
+  return db.orm.public.Booking.create({
+    eventTypeId,
+    userId: user.id,
+    guestName: guest,
+    guestEmail: `${guest.toLowerCase().replace(/\s+/g, "-")}@example.com`,
+    guestNotes: "Test notes",
+    startTime: start,
+    endTime: end,
+    status: "confirmed",
   });
 }
 
@@ -116,9 +110,7 @@ test.describe("Booking Management", () => {
     ).toBeVisible();
     await expect(row.getByText("cancelled", { exact: true })).toBeVisible();
 
-    const cancelled = await prisma.booking.findUnique({
-      where: { id: booking.id },
-    });
+    const cancelled = await db.orm.public.Booking.first({ id: booking.id });
     expect(cancelled?.status).toBe("cancelled");
   });
 });

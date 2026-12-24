@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 import bcrypt from "bcryptjs";
-import { prisma } from "@/lib/prisma.server";
+import { db } from "@/lib/prisma.server";
 
 export type TestUser = {
   name: string;
@@ -61,23 +61,22 @@ export async function registerAndLogin(page: Page, user = generateTestUser()) {
 /** Create a user directly in the database (faster than the UI, for setup only). */
 export async function createDbUser(name = "Test User") {
   const user = generateTestUser(name);
-  const created = await prisma.user.create({
-    data: {
-      name: user.name,
-      email: user.email,
-      username: user.username,
-      password: await bcrypt.hash(user.password, 10),
-    },
+  const created = await db.orm.public.User.create({
+    name: user.name,
+    email: user.email,
+    username: user.username,
+    password: await bcrypt.hash(user.password, 10),
   });
   return { ...user, id: created.id };
 }
 
 export async function deleteDbUser(userId: string | undefined) {
   if (!userId) return;
-  await prisma.booking.deleteMany({ where: { userId } });
-  await prisma.eventType.deleteMany({ where: { userId } });
-  await prisma.availability.deleteMany({ where: { userId } });
-  await prisma.user.deleteMany({ where: { id: userId } });
+  const { Booking, EventType, Availability, User } = db.orm.public;
+  await Booking.where({ userId }).deleteAndCount();
+  await EventType.where({ userId }).deleteAndCount();
+  await Availability.where({ userId }).deleteAndCount();
+  await User.where({ id: userId }).deleteAndCount();
 }
 
 /** Next.js default not-found page. Status is 200 because the root loading.tsx streams first. */
