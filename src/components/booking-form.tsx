@@ -1,6 +1,5 @@
 "use client";
 
-import type { Availability, EventType } from "@prisma/client";
 import { addMinutes, format, startOfDay } from "date-fns";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -11,6 +10,7 @@ import { Calendar } from "@/components/ui/calendar";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import type { Availability, EventType } from "@/lib/data/types";
 
 interface BookingFormProps {
   eventType: EventType & {

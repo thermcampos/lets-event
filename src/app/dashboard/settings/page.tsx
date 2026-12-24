@@ -11,8 +11,8 @@ import {
   disconnectGoogleCalendar as disconnectGoogle,
   updateSettings as saveSettings,
 } from "@/lib/actions/settings";
+import { findUserProfile } from "@/lib/data/users";
 import { isGoogleCalendarConnected } from "@/lib/google-calendar";
-import { prisma } from "@/lib/prisma.server";
 import { AvatarUpload } from "./avatar-upload";
 import { BookingLinkCard } from "./booking-link-card";
 import { GoogleCalendarCard } from "./google-calendar-card";
@@ -21,20 +21,11 @@ import { SettingsForm } from "./settings-form";
 export default async function SettingsPage() {
   const session = await auth();
 
-  if (!session?.user) {
+  if (!session?.user?.id) {
     redirect("/login");
   }
 
-  const user = await prisma.user.findUnique({
-    where: { id: session.user.id },
-    select: {
-      username: true,
-      name: true,
-      email: true,
-      timezone: true,
-      image: true,
-    },
-  });
+  const user = await findUserProfile(session.user.id);
 
   if (!user) {
     redirect("/login");

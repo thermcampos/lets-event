@@ -10,7 +10,9 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { createPublicBooking } from "@/lib/actions/public-booking";
-import { prisma } from "@/lib/prisma.server";
+import { listAvailability } from "@/lib/data/availability";
+import { findActiveEventTypeBySlug } from "@/lib/data/event-types";
+import { findUserByUsername } from "@/lib/data/users";
 
 type Props = {
   params: Promise<{
@@ -35,30 +37,19 @@ export default async function PublicBookingPage({
   const { username, slug } = await params;
   const { date, time } = await searchParams;
 
-  const user = await prisma.user.findUnique({
-    where: { username },
-  });
+  const user = await findUserByUsername(username);
 
   if (!user) {
     notFound();
   }
 
-  const eventType = await prisma.eventType.findFirst({
-    where: {
-      slug,
-      userId: user.id,
-      active: true,
-    },
-  });
+  const eventType = await findActiveEventTypeBySlug(slug, user.id);
 
   if (!eventType) {
     notFound();
   }
 
-  const availability = await prisma.availability.findMany({
-    where: { userId: user.id },
-    orderBy: { dayOfWeek: "asc" },
-  });
+  const availability = await listAvailability(user.id);
 
   const showBookingForm = date && time;
 

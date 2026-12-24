@@ -1,4 +1,5 @@
 // @vitest-environment node
+
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST } from "@/app/api/bookings/[id]/respond/route";
@@ -9,19 +10,20 @@ import {
   deleteGoogleCalendarEvent,
   isGoogleCalendarConnected,
 } from "@/lib/google-calendar";
-import { prisma as prismaImport } from "@/lib/prisma.server";
 import {
   sendProposalApprovedEmail,
   sendProposalDeclinedEmail,
 } from "@/lib/resend";
 import { buildBooking, buildUser } from "../../helpers/builders";
+import { bookingsData, usersData } from "../../helpers/data-mock";
 import { useTestEnv } from "../../helpers/env";
-import type { PrismaMock } from "../../helpers/prisma-mock";
 import { jsonRequest, params } from "../../helpers/route";
 
-vi.mock("@/lib/prisma.server", async () => {
-  const { createPrismaMock } = await import("../../helpers/prisma-mock");
-  return { prisma: createPrismaMock() };
+vi.mock("@/lib/data/bookings", async () => {
+  return (await import("../../helpers/data-mock")).bookingsData;
+});
+vi.mock("@/lib/data/users", async () => {
+  return (await import("../../helpers/data-mock")).usersData;
 });
 vi.mock("@/auth", () => ({ auth: vi.fn() }));
 vi.mock("@/lib/google-calendar", () => ({
@@ -37,7 +39,6 @@ vi.mock("@/lib/resend", () => ({
 // biome-ignore lint/correctness/useHookAtTopLevel: not a React hook
 useTestEnv();
 
-const prisma = prismaImport as unknown as PrismaMock;
 const authMock = auth as unknown as ReturnType<typeof vi.fn>;
 const isConnected = vi.mocked(isGoogleCalendarConnected);
 const createEvent = vi.mocked(createGoogleCalendarEvent);
@@ -45,13 +46,10 @@ const deleteEvent = vi.mocked(deleteGoogleCalendarEvent);
 const approvedEmail = vi.mocked(sendProposalApprovedEmail);
 const declinedEmail = vi.mocked(sendProposalDeclinedEmail);
 
-// First findFirst is the ownership lookup; later calls (the in-transaction
-// conflict check) find nothing unless a test says otherwise.
 function mockBooking(overrides: Record<string, unknown>) {
-  prisma.booking.findFirst.mockReset();
-  prisma.booking.findFirst
-    .mockResolvedValueOnce(buildBooking(overrides))
-    .mockResolvedValue(null);
+  bookingsData.findOwnedBookingWithHost.mockResolvedValue(
+    buildBooking(overrides),
+  );
 }
 
 // Links expire at the booking's end time.
@@ -72,13 +70,15 @@ describe("POST /api/bookings/[id]/respond", () => {
     vi.clearAllMocks();
     errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     authMock.mockResolvedValue({ user: { email: "host@example.com" } });
-    prisma.user.findUnique.mockResolvedValue(buildUser());
+    usersData.findUserByEmail.mockResolvedValue(buildUser());
     mockBooking({ status: "proposed", proposalMessage: null });
-    prisma.$transaction.mockReset();
-    prisma.$transaction.mockImplementation(async (cb) => cb(prisma));
-    prisma.booking.update.mockImplementation(async ({ data }) =>
-      buildBooking({ ...data }),
+    bookingsData.confirmProposal.mockImplementation(async (proposal) =>
+      buildBooking({ ...proposal, status: "confirmed" }),
     );
+    bookingsData.declineBooking.mockResolvedValue(
+      buildBooking({ status: "declined" }),
+    );
+    bookingsData.setCalendarEvent.mockReset();
     isConnected.mockResolvedValue(false);
     approvedEmail.mockResolvedValue(undefined as never);
     declinedEmail.mockResolvedValue(undefined as never);
@@ -102,21 +102,20 @@ describe("POST /api/bookings/[id]/respond", () => {
     });
 
     it("404 when user not found", async () => {
-      prisma.user.findUnique.mockResolvedValue(null);
+      usersData.findUserByEmail.mockResolvedValue(null);
       const res = await respond({ action: "approve" });
       expect(res.status).toBe(404);
       expect(await res.json()).toEqual({ error: "User not found" });
     });
 
     it("404 when booking is not owned by the user", async () => {
-      prisma.booking.findFirst.mockReset();
-      prisma.booking.findFirst.mockResolvedValue(null);
+      bookingsData.findOwnedBookingWithHost.mockResolvedValue(null);
       const res = await respond({ action: "approve" });
       expect(res.status).toBe(404);
-      expect(prisma.booking.findFirst.mock.calls[0][0].where).toEqual({
-        id: "booking-1",
-        userId: "user-1",
-      });
+      expect(bookingsData.findOwnedBookingWithHost).toHaveBeenCalledWith(
+        "booking-1",
+        "user-1",
+      );
     });
 
     it.each([
@@ -130,7 +129,8 @@ describe("POST /api/bookings/[id]/respond", () => {
       expect(await res.json()).toEqual({
         error: "Only proposed bookings can be approved or declined",
       });
-      expect(prisma.booking.update).not.toHaveBeenCalled();
+      expect(bookingsData.declineBooking).not.toHaveBeenCalled();
+      expect(bookingsData.confirmProposal).not.toHaveBeenCalled();
     });
 
     it("500 on malformed JSON", async () => {
@@ -151,10 +151,8 @@ describe("POST /api/bookings/[id]/respond", () => {
       const res = await respond({ action: "decline", reason: "Busy" });
       expect(res.status).toBe(200);
       expect((await res.json()).status).toBe("declined");
-      const data = prisma.booking.update.mock.calls[0][0].data;
-      expect(data.status).toBe("declined");
-      expect(data.respondedAt).toBeInstanceOf(Date);
-      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(bookingsData.declineBooking).toHaveBeenCalledWith("booking-1");
+      expect(bookingsData.confirmProposal).not.toHaveBeenCalled();
       expect(declinedEmail).toHaveBeenCalledTimes(1);
       const arg = declinedEmail.mock.calls[0][0];
       expect(arg.to).toBe("guest@example.com");
@@ -182,34 +180,31 @@ describe("POST /api/bookings/[id]/respond", () => {
       const json = await res.json();
       expect(json.status).toBe("confirmed");
       expect(json.meetLink).toBeNull();
-      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(bookingsData.confirmProposal).toHaveBeenCalledTimes(1);
       expect(createEvent).not.toHaveBeenCalled();
       expect(approvedEmail.mock.calls[0][0].meetLink).toBeNull();
       expect(approvedEmail.mock.calls[0][0].to).toBe("guest@example.com");
     });
 
-    it("checks conflicts against confirmed/proposed bookings of the event type, excluding itself", async () => {
+    it("confirms the proposal it loaded", async () => {
       await respond({ action: "approve" });
-      const where = prisma.booking.findFirst.mock.calls[1][0].where;
-      expect(where.id).toEqual({ not: "booking-1" });
-      expect(where.eventTypeId).toBe("evt-type-1");
-      expect(where.status).toEqual({ in: ["confirmed", "proposed"] });
+      const { id, eventTypeId, startTime, endTime } = buildBooking();
+      expect(bookingsData.confirmProposal).toHaveBeenCalledWith(
+        expect.objectContaining({ id, eventTypeId, startTime, endTime }),
+      );
     });
 
-    it("409 when the transaction detects a conflict", async () => {
-      mockBooking({ status: "proposed" });
-      prisma.booking.findFirst.mockResolvedValueOnce(
-        buildBooking({ id: "other" }),
-      );
+    it("409 when another booking holds the time", async () => {
+      bookingsData.confirmProposal.mockResolvedValue(null);
       const res = await respond({ action: "approve" });
       expect(res.status).toBe(409);
       expect((await res.json()).error).toContain("Cannot approve");
-      expect(prisma.booking.update).not.toHaveBeenCalled();
+      expect(createEvent).not.toHaveBeenCalled();
       expect(approvedEmail).not.toHaveBeenCalled();
     });
 
-    it("500 when the transaction throws a non-conflict error", async () => {
-      prisma.$transaction.mockRejectedValue(new Error("db down"));
+    it("500 when confirming throws", async () => {
+      bookingsData.confirmProposal.mockRejectedValue(new Error("db down"));
       const res = await respond({ action: "approve" });
       expect(res.status).toBe(500);
       expect(await res.json()).toEqual({ error: "Internal server error" });
@@ -255,14 +250,13 @@ describe("POST /api/bookings/[id]/respond", () => {
             `Reschedule this booking: https://app.test/booking/reschedule/booking-1?token=${linkToken()}`,
           ].join("\n"),
         );
-        // calls[0] confirms in the transaction, calls[1] stores google info
-        expect(prisma.booking.update.mock.calls[1][0]).toEqual({
-          where: { id: "booking-1" },
-          data: {
+        expect(bookingsData.setCalendarEvent).toHaveBeenCalledWith(
+          "booking-1",
+          {
             googleCalendarEventId: "g-1",
             meetLink: "https://meet.google.com/x",
           },
-        });
+        );
         expect(approvedEmail.mock.calls[0][0].meetLink).toBe(
           "https://meet.google.com/x",
         );
@@ -280,7 +274,7 @@ describe("POST /api/bookings/[id]/respond", () => {
             `Reschedule this booking: https://app.test/booking/reschedule/booking-1?token=${linkToken()}`,
           ].join("\n"),
         );
-        expect(prisma.booking.update.mock.calls[1][0].data).toEqual({
+        expect(bookingsData.setCalendarEvent.mock.calls[0][1]).toEqual({
           googleCalendarEventId: "g-1",
           meetLink: null,
         });
@@ -293,7 +287,7 @@ describe("POST /api/bookings/[id]/respond", () => {
         const json = await res.json();
         expect(json.status).toBe("confirmed");
         expect(json.meetLink).toBeNull();
-        expect(prisma.booking.update).toHaveBeenCalledTimes(1);
+        expect(bookingsData.setCalendarEvent).not.toHaveBeenCalled();
         expect(approvedEmail).toHaveBeenCalledTimes(1);
         expect(approvedEmail.mock.calls[0][0].meetLink).toBeNull();
         expect(errorSpy).toHaveBeenCalled();
@@ -306,14 +300,12 @@ describe("POST /api/bookings/[id]/respond", () => {
         expect(approvedEmail.mock.calls[0][0].meetLink).toBeNull();
       });
 
-      it("booking.update after event creation fails -> event deleted, no meetLink emailed or returned", async () => {
+      it("setCalendarEvent after event creation fails -> event deleted, no meetLink emailed or returned", async () => {
         createEvent.mockResolvedValue({
           eventId: "g-1",
           meetLink: "https://meet.google.com/x",
         } as never);
-        prisma.booking.update
-          .mockImplementationOnce(async ({ data }) => buildBooking({ ...data }))
-          .mockRejectedValueOnce(new Error("db down"));
+        bookingsData.setCalendarEvent.mockRejectedValue(new Error("db down"));
         const res = await respond({ action: "approve" });
         expect(res.status).toBe(200);
         expect(deleteEvent).toHaveBeenCalledWith("user-1", "g-1");
@@ -323,9 +315,7 @@ describe("POST /api/bookings/[id]/respond", () => {
 
       it("orphan cleanup failure is logged and approval still succeeds", async () => {
         createEvent.mockResolvedValue({ eventId: "g-1" } as never);
-        prisma.booking.update
-          .mockImplementationOnce(async ({ data }) => buildBooking({ ...data }))
-          .mockRejectedValueOnce(new Error("db down"));
+        bookingsData.setCalendarEvent.mockRejectedValue(new Error("db down"));
         deleteEvent.mockRejectedValue(new Error("google down"));
         const res = await respond({ action: "approve" });
         expect(res.status).toBe(200);
@@ -337,24 +327,6 @@ describe("POST /api/bookings/[id]/respond", () => {
         await respond({ action: "approve" });
         expect(deleteEvent).not.toHaveBeenCalled();
       });
-    });
-  });
-
-  describe("host record is limited to the fields the route needs", () => {
-    const hostSelect = { select: { email: true, timezone: true } };
-
-    it("ownership lookup loads only host email and timezone", async () => {
-      await respond({ action: "decline" });
-      expect(prisma.booking.findFirst.mock.calls[0][0].include.user).toEqual(
-        hostSelect,
-      );
-    });
-
-    it("approve update loads only host email and timezone", async () => {
-      await respond({ action: "approve" });
-      expect(prisma.booking.update.mock.calls[0][0].include.user).toEqual(
-        hostSelect,
-      );
     });
   });
 });

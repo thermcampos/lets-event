@@ -1,21 +1,22 @@
 // @vitest-environment node
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { buildBooking, buildEventType, buildUser } from "../helpers/builders";
+import { bookingsData, eventTypesData } from "../helpers/data-mock";
 import { useTestEnv } from "../helpers/env";
-import type { PrismaMock } from "../helpers/prisma-mock";
 import { getRequest } from "../helpers/route";
 
-vi.mock("@/lib/prisma.server", async () => {
-  const { createPrismaMock } = await import("../helpers/prisma-mock");
-  return { prisma: createPrismaMock() };
+vi.mock("@/lib/data/bookings", async () => {
+  return (await import("../helpers/data-mock")).bookingsData;
+});
+vi.mock("@/lib/data/event-types", async () => {
+  return (await import("../helpers/data-mock")).eventTypesData;
 });
 vi.mock("@/lib/slots", () => ({ getAvailableSlots: vi.fn() }));
 
 import { GET } from "@/app/api/slots/route";
-import { prisma } from "@/lib/prisma.server";
 import { getAvailableSlots } from "@/lib/slots";
 
-const db = prisma as unknown as PrismaMock;
 const slotsMock = vi.mocked(getAvailableSlots);
 const url = (q: string) => `https://app.test/api/slots?${q}`;
 const slot = (start: string, end: string) => ({
@@ -24,7 +25,7 @@ const slot = (start: string, end: string) => ({
 });
 
 function mockEventType(overrides: Record<string, unknown> = {}, tz = "UTC") {
-  db.eventType.findUnique.mockResolvedValue({
+  eventTypesData.findEventTypeWithHostAvailability.mockResolvedValue({
     ...buildEventType(overrides),
     user: { ...buildUser({ timezone: tz }), availability: [] },
   });
@@ -38,8 +39,8 @@ describe("GET /api/slots", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-03-01T00:00:00Z"));
     vi.spyOn(console, "error").mockImplementation(() => {});
-    db.booking.findMany.mockResolvedValue([]);
-    db.booking.count.mockResolvedValue(0);
+    bookingsData.listActiveBookings.mockResolvedValue([]);
+    bookingsData.countActiveBookings.mockResolvedValue(0);
     slotsMock.mockReturnValue([]);
   });
 
@@ -49,7 +50,7 @@ describe("GET /api/slots", () => {
   });
 
   it("returns 404 when the event type does not exist", async () => {
-    db.eventType.findUnique.mockResolvedValue(null);
+    eventTypesData.findEventTypeWithHostAvailability.mockResolvedValue(null);
     const res = await GET(getRequest(url("eventTypeId=e&date=2026-03-04")));
     expect(res.status).toBe(404);
   });
@@ -71,19 +72,18 @@ describe("GET /api/slots", () => {
   it("passes host-timezone day bounds and existing bookings through", async () => {
     mockEventType({}, "America/New_York");
     const existing = [buildBooking()];
-    db.booking.findMany.mockResolvedValue(existing);
+    bookingsData.listActiveBookings.mockResolvedValue(existing);
     await GET(getRequest(url("eventTypeId=e&date=2026-03-04")));
     // Midnight in New York (EST, UTC-5)
     expect(slotsMock.mock.calls[0][0]).toEqual(
       new Date("2026-03-04T05:00:00Z"),
     );
     expect(slotsMock.mock.calls[0][2]).toBe(existing);
-    const { where } = db.booking.findMany.mock.calls[0][0];
-    expect(where.startTime).toEqual({
-      gte: new Date("2026-03-04T05:00:00Z"),
-      lt: new Date("2026-03-05T05:00:00Z"),
-    });
-    expect(where.status).toEqual({ notIn: ["cancelled", "declined"] });
+    expect(bookingsData.listActiveBookings).toHaveBeenCalledWith(
+      "evt-type-1",
+      new Date("2026-03-04T05:00:00Z"),
+      new Date("2026-03-05T05:00:00Z"),
+    );
   });
 
   it("filters out slots inside the minimum notice window", async () => {
@@ -103,18 +103,17 @@ describe("GET /api/slots", () => {
   describe("weekly cap", () => {
     it("returns no slots when the week is full", async () => {
       mockEventType({ maxBookingsPerWeek: 2 });
-      db.booking.count.mockResolvedValue(2);
+      bookingsData.countActiveBookings.mockResolvedValue(2);
       const res = await GET(getRequest(url("eventTypeId=e&date=2026-03-04")));
       expect(await res.json()).toEqual({ slots: [] });
       expect(slotsMock).not.toHaveBeenCalled();
-      const { where } = db.booking.count.mock.calls[0][0];
       // Sunday-based UTC week containing Wed 2026-03-04
-      expect(where.startTime).toEqual({
-        gte: new Date("2026-03-01T00:00:00Z"),
-        lt: new Date("2026-03-08T00:00:00Z"),
-      });
-      expect(where.status).toEqual({ notIn: ["cancelled", "declined"] });
-      expect(where.id).toBeUndefined();
+      expect(bookingsData.countActiveBookings).toHaveBeenCalledWith(
+        "evt-type-1",
+        new Date("2026-03-01T00:00:00Z"),
+        new Date("2026-03-08T00:00:00Z"),
+        { excludeId: undefined },
+      );
     });
 
     it("counts the host-timezone week, not the UTC week", async () => {
@@ -123,19 +122,17 @@ describe("GET /api/slots", () => {
       // 2026-03-07T11:00Z .. 2026-03-14T11:00Z (the UTC week would be
       // 03-08T00:00Z .. 03-15T00:00Z).
       mockEventType({ maxBookingsPerWeek: 2 }, "Pacific/Auckland");
-      db.booking.count.mockResolvedValue(2);
+      bookingsData.countActiveBookings.mockResolvedValue(2);
       const res = await GET(getRequest(url("eventTypeId=e&date=2026-03-09")));
       expect(await res.json()).toEqual({ slots: [] });
-      const { where } = db.booking.count.mock.calls[0][0];
-      expect(where.startTime).toEqual({
-        gte: new Date("2026-03-07T11:00:00Z"),
-        lt: new Date("2026-03-14T11:00:00Z"),
-      });
+      const [, from, to] = bookingsData.countActiveBookings.mock.calls[0];
+      expect(from).toEqual(new Date("2026-03-07T11:00:00Z"));
+      expect(to).toEqual(new Date("2026-03-14T11:00:00Z"));
     });
 
     it("computes slots when the week is below the cap", async () => {
       mockEventType({ maxBookingsPerWeek: 2 });
-      db.booking.count.mockResolvedValue(1);
+      bookingsData.countActiveBookings.mockResolvedValue(1);
       slotsMock.mockReturnValue([
         slot("2026-03-04T10:00:00Z", "2026-03-04T10:30:00Z"),
       ]);
@@ -146,19 +143,21 @@ describe("GET /api/slots", () => {
     it("excludes the booking being rescheduled from the count", async () => {
       mockEventType({ maxBookingsPerWeek: 1 });
       await GET(getRequest(url("eventTypeId=e&date=2026-03-04&bookingId=b-9")));
-      const { where } = db.booking.count.mock.calls[0][0];
-      expect(where.id).toEqual({ not: "b-9" });
+      const [, , , only] = bookingsData.countActiveBookings.mock.calls[0];
+      expect(only).toEqual({ excludeId: "b-9" });
     });
 
     it("does not count bookings when there is no cap", async () => {
       mockEventType({ maxBookingsPerWeek: null });
       await GET(getRequest(url("eventTypeId=e&date=2026-03-04")));
-      expect(db.booking.count).not.toHaveBeenCalled();
+      expect(bookingsData.countActiveBookings).not.toHaveBeenCalled();
     });
   });
 
   it("returns 500 when the database throws", async () => {
-    db.eventType.findUnique.mockRejectedValue(new Error("db"));
+    eventTypesData.findEventTypeWithHostAvailability.mockRejectedValue(
+      new Error("db"),
+    );
     const res = await GET(getRequest(url("eventTypeId=e&date=2026-03-04")));
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ error: "Internal server error" });

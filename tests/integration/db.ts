@@ -45,6 +45,30 @@ export async function insertAvailability(db: Client, userId: string) {
   return id;
 }
 
+export async function insertBooking(
+  db: Client,
+  eventType: { id: string; userId: string },
+  start: Date,
+  end: Date,
+  status = "confirmed",
+) {
+  const id = randomUUID();
+  await db.query(
+    `INSERT INTO "Booking" (id, "eventTypeId", "userId", "guestName", "guestEmail", "startTime", "endTime", status, "updatedAt")
+     VALUES ($1, $2, $3, 'Guest', 'guest@example.com', $4, $5, $6, now())`,
+    // the columns are `timestamp` holding UTC
+    [
+      id,
+      eventType.id,
+      eventType.userId,
+      start.toISOString(),
+      end.toISOString(),
+      status,
+    ],
+  );
+  return id;
+}
+
 /** Events, availability and accounts go with the user (ON DELETE CASCADE). */
 export async function deleteUsers(db: Client, ids: string[]) {
   await db.query(`DELETE FROM "User" WHERE id = ANY($1)`, [ids]);

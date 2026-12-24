@@ -12,8 +12,9 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/auth", () => ({ auth: mocks.auth }));
 vi.mock("next/navigation", () => ({ redirect: mocks.redirect }));
-vi.mock("@/lib/prisma.server", () => ({
-  prisma: { availability: { create: mocks.create, delete: mocks.del } },
+vi.mock("@/lib/data/availability", () => ({
+  createAvailability: mocks.create,
+  deleteAvailability: mocks.del,
 }));
 
 import {
@@ -39,13 +40,10 @@ describe("saveAvailability", () => {
     await expect(saveAvailability(form(valid))).rejects.toThrow(
       "REDIRECT:/dashboard/availability",
     );
-    expect(mocks.create).toHaveBeenCalledWith({
-      data: {
-        userId: "user-1",
-        dayOfWeek: 1,
-        startTime: "09:00",
-        endTime: "17:00",
-      },
+    expect(mocks.create).toHaveBeenCalledWith("user-1", {
+      dayOfWeek: 1,
+      startTime: "09:00",
+      endTime: "17:00",
     });
   });
 
@@ -78,9 +76,7 @@ describe("deleteAvailability", () => {
     await expect(deleteAvailability(form({ id: "av-1" }))).rejects.toThrow(
       "REDIRECT:/dashboard/availability",
     );
-    expect(mocks.del).toHaveBeenCalledWith({
-      where: { id: "av-1", userId: "user-1" },
-    });
+    expect(mocks.del).toHaveBeenCalledWith("av-1", "user-1");
   });
 
   it("requires a session", async () => {

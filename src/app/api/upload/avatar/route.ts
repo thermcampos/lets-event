@@ -1,11 +1,11 @@
 import { put } from "@vercel/blob";
 import { NextResponse } from "next/server";
 import { auth } from "@/auth";
-import { prisma } from "@/lib/prisma.server";
+import { updateUser } from "@/lib/data/users";
 
 export async function POST(request: Request) {
   const session = await auth();
-  if (!session?.user) {
+  if (!session?.user?.id) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -35,10 +35,7 @@ export async function POST(request: Request) {
     addRandomSuffix: false,
   });
 
-  await prisma.user.update({
-    where: { id: session.user.id },
-    data: { image: blob.url },
-  });
+  await updateUser(session.user.id, { image: blob.url });
 
   return NextResponse.json({ url: blob.url });
 }

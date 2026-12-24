@@ -1,6 +1,5 @@
 "use client";
 
-import type { Booking, EventType } from "@prisma/client";
 import { format } from "date-fns";
 import { Check, Clock, X } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -17,6 +16,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import type { Booking, EventType } from "@/lib/data/types";
 
 interface BookingsTableProps {
   bookings: (Booking & { eventType: EventType })[];

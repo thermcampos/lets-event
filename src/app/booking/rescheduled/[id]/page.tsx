@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { prisma } from "@/lib/prisma.server";
+import { findBookingWithDetails } from "@/lib/data/bookings";
 
 export default async function BookingRescheduledPage({
   params,
@@ -12,13 +12,7 @@ export default async function BookingRescheduledPage({
 }) {
   const { id } = await params;
 
-  const booking = await prisma.booking.findUnique({
-    where: { id },
-    include: {
-      user: true,
-      eventType: true,
-    },
-  });
+  const booking = await findBookingWithDetails(id);
 
   if (!booking) {
     notFound();

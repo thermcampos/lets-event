@@ -8,17 +8,18 @@ import {
   deleteGoogleCalendarEvent,
   isGoogleCalendarConnected,
 } from "@/lib/google-calendar";
-import { prisma as prismaImport } from "@/lib/prisma.server";
 import { sendBookingCreatedEmail } from "@/lib/resend";
 import { buildBooking, buildEventType } from "../../helpers/builders";
+import { bookingsData, eventTypesData } from "../../helpers/data-mock";
 import { useTestEnv } from "../../helpers/env";
-import type { PrismaMock } from "../../helpers/prisma-mock";
 import { jsonRequest } from "../../helpers/route";
 
 vi.mock("@/auth", () => ({ auth: vi.fn() }));
-vi.mock("@/lib/prisma.server", async () => {
-  const { createPrismaMock } = await import("../../helpers/prisma-mock");
-  return { prisma: createPrismaMock() };
+vi.mock("@/lib/data/bookings", async () => {
+  return (await import("../../helpers/data-mock")).bookingsData;
+});
+vi.mock("@/lib/data/event-types", async () => {
+  return (await import("../../helpers/data-mock")).eventTypesData;
 });
 vi.mock("@/lib/google-calendar", () => ({
   isGoogleCalendarConnected: vi.fn(),
@@ -27,7 +28,6 @@ vi.mock("@/lib/google-calendar", () => ({
 }));
 vi.mock("@/lib/resend", () => ({ sendBookingCreatedEmail: vi.fn() }));
 
-const prisma = prismaImport as unknown as PrismaMock;
 const isConnected = vi.mocked(isGoogleCalendarConnected);
 const createEvent = vi.mocked(createGoogleCalendarEvent);
 const deleteEvent = vi.mocked(deleteGoogleCalendarEvent);
@@ -68,11 +68,13 @@ describe("POST /api/bookings", () => {
     vi.useFakeTimers();
     vi.setSystemTime(NOW);
     errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-    prisma.eventType.findUnique.mockResolvedValue(withHost(buildEventType()));
-    prisma.booking.findFirst.mockResolvedValue(null);
-    prisma.booking.count.mockResolvedValue(0);
-    prisma.booking.create.mockResolvedValue(buildBooking());
-    prisma.booking.update.mockResolvedValue(buildBooking());
+    eventTypesData.findEventTypeWithHostTimezone.mockResolvedValue(
+      withHost(buildEventType()),
+    );
+    bookingsData.findOverlappingBooking.mockResolvedValue(null);
+    bookingsData.countActiveBookings.mockResolvedValue(0);
+    bookingsData.createBooking.mockResolvedValue(buildBooking());
+    bookingsData.setCalendarEvent.mockResolvedValue(buildBooking());
     isConnected.mockResolvedValue(false);
     sendEmail.mockResolvedValue(undefined as never);
   });
@@ -92,7 +94,7 @@ describe("POST /api/bookings", () => {
       const res = await post(body({ [field]: undefined }));
       expect(res.status).toBe(400);
       expect(await res.json()).toEqual({ error: "Missing required fields" });
-      expect(prisma.booking.create).not.toHaveBeenCalled();
+      expect(bookingsData.createBooking).not.toHaveBeenCalled();
     });
 
     it("400 when a field is empty", async () => {
@@ -101,7 +103,7 @@ describe("POST /api/bookings", () => {
     });
 
     it("404 for unknown event type", async () => {
-      prisma.eventType.findUnique.mockResolvedValue(null);
+      eventTypesData.findEventTypeWithHostTimezone.mockResolvedValue(null);
       const res = await post();
       expect(res.status).toBe(404);
       expect(await res.json()).toEqual({ error: "Event type not found" });
@@ -140,29 +142,30 @@ describe("POST /api/bookings", () => {
 
   describe("conflicts and weekly limit", () => {
     it("409 when a non-cancelled booking overlaps (scoped by eventTypeId)", async () => {
-      prisma.booking.findFirst.mockResolvedValue(buildBooking());
+      bookingsData.findOverlappingBooking.mockResolvedValue(buildBooking());
       const res = await post();
       expect(res.status).toBe(409);
       expect(await res.json()).toEqual({
         error: "This time slot is no longer available",
       });
-      const where = prisma.booking.findFirst.mock.calls[0][0].where;
-      expect(where.eventTypeId).toBe("evt-type-1");
-      expect(where.status).toEqual({ notIn: ["cancelled", "declined"] });
-      expect(where.userId).toBeUndefined();
-      expect(prisma.booking.create).not.toHaveBeenCalled();
+      expect(bookingsData.findOverlappingBooking).toHaveBeenCalledWith(
+        "evt-type-1",
+        new Date(body().startTime),
+        new Date(body().endTime),
+      );
+      expect(bookingsData.createBooking).not.toHaveBeenCalled();
     });
 
     it("does not count weekly bookings when maxBookingsPerWeek is null", async () => {
       await post();
-      expect(prisma.booking.count).not.toHaveBeenCalled();
+      expect(bookingsData.countActiveBookings).not.toHaveBeenCalled();
     });
 
     it("400 when maxBookingsPerWeek is reached, using a Sunday-based week", async () => {
-      prisma.eventType.findUnique.mockResolvedValue(
+      eventTypesData.findEventTypeWithHostTimezone.mockResolvedValue(
         withHost(buildEventType({ maxBookingsPerWeek: 2 })),
       );
-      prisma.booking.count.mockResolvedValue(2);
+      bookingsData.countActiveBookings.mockResolvedValue(2);
       // 2026-03-04 is a Wednesday -> week is Sun 03-01 .. Sun 03-08 (UTC host)
       const res = await post(
         body({
@@ -174,18 +177,19 @@ describe("POST /api/bookings", () => {
       expect(await res.json()).toEqual({
         error: "Maximum bookings for this week reached",
       });
-      const where = prisma.booking.count.mock.calls[0][0].where;
-      expect(where.startTime.gte).toEqual(new Date("2026-03-01T00:00:00Z"));
-      expect(where.startTime.lt).toEqual(new Date("2026-03-08T00:00:00Z"));
-      expect(where.eventTypeId).toBe("evt-type-1");
-      expect(where.status).toEqual({ notIn: ["cancelled", "declined"] });
+      expect(bookingsData.countActiveBookings).toHaveBeenCalledWith(
+        "evt-type-1",
+        new Date("2026-03-01T00:00:00Z"),
+        new Date("2026-03-08T00:00:00Z"),
+        { userId: "user-1" },
+      );
     });
 
     it("allows booking when below maxBookingsPerWeek", async () => {
-      prisma.eventType.findUnique.mockResolvedValue(
+      eventTypesData.findEventTypeWithHostTimezone.mockResolvedValue(
         withHost(buildEventType({ maxBookingsPerWeek: 2 })),
       );
-      prisma.booking.count.mockResolvedValue(1);
+      bookingsData.countActiveBookings.mockResolvedValue(1);
       const res = await post();
       expect(res.status).toBe(201);
     });
@@ -193,10 +197,10 @@ describe("POST /api/bookings", () => {
     it("buckets the week in the host's timezone, not the server's", async () => {
       // 2026-03-08T20:00Z is Sunday in UTC but Monday 09:00 in Auckland (NZDT,
       // +13): the host-local week is 2026-03-07T11:00Z .. 2026-03-14T11:00Z.
-      prisma.eventType.findUnique.mockResolvedValue(
+      eventTypesData.findEventTypeWithHostTimezone.mockResolvedValue(
         withHost(buildEventType({ maxBookingsPerWeek: 2 }), "Pacific/Auckland"),
       );
-      prisma.booking.count.mockResolvedValue(2);
+      bookingsData.countActiveBookings.mockResolvedValue(2);
       const res = await post(
         body({
           startTime: "2026-03-08T20:00:00Z",
@@ -204,21 +208,22 @@ describe("POST /api/bookings", () => {
         }),
       );
       expect(res.status).toBe(400);
-      const where = prisma.booking.count.mock.calls[0][0].where;
-      expect(where.startTime.gte).toEqual(new Date("2026-03-07T11:00:00Z"));
-      expect(where.startTime.lt).toEqual(new Date("2026-03-14T11:00:00Z"));
+      const [, from, to] = bookingsData.countActiveBookings.mock.calls[0];
+      expect(from).toEqual(new Date("2026-03-07T11:00:00Z"));
+      expect(to).toEqual(new Date("2026-03-14T11:00:00Z"));
     });
 
-    it("conflict query matches overlapping ranges", async () => {
+    it("checks the requested range for conflicts", async () => {
       const start = new Date(NOW.getTime() + 48 * HOUR);
       const end = new Date(start.getTime() + 30 * 60_000);
       await post(
         body({ startTime: start.toISOString(), endTime: end.toISOString() }),
       );
-      const where = prisma.booking.findFirst.mock.calls[0][0].where;
-      // existing.start < new.end && existing.end > new.start
-      expect(where.startTime).toEqual({ lt: end });
-      expect(where.endTime).toEqual({ gt: start });
+      expect(bookingsData.findOverlappingBooking).toHaveBeenCalledWith(
+        "evt-type-1",
+        start,
+        end,
+      );
     });
   });
 
@@ -235,8 +240,8 @@ describe("POST /api/bookings", () => {
       const start = new Date(NOW.getTime() + 48 * HOUR).toISOString();
       const res = await post(body(make(start)));
       expect(res.status).toBe(400);
-      expect(prisma.booking.findFirst).not.toHaveBeenCalled();
-      expect(prisma.booking.create).not.toHaveBeenCalled();
+      expect(bookingsData.findOverlappingBooking).not.toHaveBeenCalled();
+      expect(bookingsData.createBooking).not.toHaveBeenCalled();
     });
   });
 
@@ -245,7 +250,7 @@ describe("POST /api/bookings", () => {
       const res = await post();
       expect(res.status).toBe(201);
       expect(createEvent).not.toHaveBeenCalled();
-      expect(prisma.booking.update).not.toHaveBeenCalled();
+      expect(bookingsData.setCalendarEvent).not.toHaveBeenCalled();
       expect(sendEmail).toHaveBeenCalledTimes(1);
       const arg = sendEmail.mock.calls[0][0];
       expect(arg).not.toHaveProperty("meetLink");
@@ -256,7 +261,7 @@ describe("POST /api/bookings", () => {
 
     it("creates the booking as confirmed with null notes when empty", async () => {
       await post(body({ guestNotes: "" }));
-      const data = prisma.booking.create.mock.calls[0][0].data;
+      const data = bookingsData.createBooking.mock.calls[0][0];
       expect(data.status).toBe("confirmed");
       expect(data.guestNotes).toBeNull();
       expect(data.userId).toBe("user-1");
@@ -299,12 +304,9 @@ describe("POST /api/bookings", () => {
       // One link block only (the lib no longer appends a second one).
       expect(input.description?.match(/Cancel this booking/g)).toHaveLength(1);
 
-      expect(prisma.booking.update).toHaveBeenCalledWith({
-        where: { id: "booking-1" },
-        data: {
-          googleCalendarEventId: "g-evt-1",
-          meetLink: "https://meet.google.com/abc",
-        },
+      expect(bookingsData.setCalendarEvent).toHaveBeenCalledWith("booking-1", {
+        googleCalendarEventId: "g-evt-1",
+        meetLink: "https://meet.google.com/abc",
       });
       expect(sendEmail).toHaveBeenCalledTimes(1);
       expect(sendEmail.mock.calls[0][0].meetLink).toBe(
@@ -320,7 +322,7 @@ describe("POST /api/bookings", () => {
     it("stores null when the event has no id or meetLink", async () => {
       createEvent.mockResolvedValue({} as never);
       await post();
-      expect(prisma.booking.update.mock.calls[0][0].data).toEqual({
+      expect(bookingsData.setCalendarEvent.mock.calls[0][1]).toEqual({
         googleCalendarEventId: null,
         meetLink: null,
       });
@@ -346,7 +348,7 @@ describe("POST /api/bookings", () => {
       createEvent.mockRejectedValue(new Error("google down"));
       const res = await post();
       expect(res.status).toBe(201);
-      expect(prisma.booking.update).not.toHaveBeenCalled();
+      expect(bookingsData.setCalendarEvent).not.toHaveBeenCalled();
       expect(sendEmail).toHaveBeenCalledTimes(1);
       expect(sendEmail.mock.calls[0][0]).not.toHaveProperty("meetLink");
       expect(errorSpy).toHaveBeenCalled();
@@ -354,7 +356,7 @@ describe("POST /api/bookings", () => {
 
     it("orphan cleanup failure is logged and the booking is still 201", async () => {
       createEvent.mockResolvedValue({ eventId: "g-1" } as never);
-      prisma.booking.update.mockRejectedValue(new Error("db down"));
+      bookingsData.setCalendarEvent.mockRejectedValue(new Error("db down"));
       deleteEvent.mockRejectedValue(new Error("google down"));
       const res = await post();
       expect(res.status).toBe(201);
@@ -389,7 +391,7 @@ describe("POST /api/bookings", () => {
         eventId: "g-1",
         meetLink: "https://meet.google.com/x",
       } as never);
-      prisma.booking.update.mockRejectedValue(new Error("db down"));
+      bookingsData.setCalendarEvent.mockRejectedValue(new Error("db down"));
       const res = await post();
       expect(res.status).toBe(201);
       expect(createEvent).toHaveBeenCalledTimes(1);
@@ -410,7 +412,7 @@ describe("POST /api/bookings", () => {
   });
 
   it("500 when booking.create throws", async () => {
-    prisma.booking.create.mockRejectedValue(new Error("db down"));
+    bookingsData.createBooking.mockRejectedValue(new Error("db down"));
     const res = await post();
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ error: "Internal server error" });
@@ -441,14 +443,7 @@ describe("POST /api/bookings", () => {
       });
 
     beforeEach(() => {
-      prisma.booking.create.mockResolvedValue(leakyBooking());
-    });
-
-    it("loads only the host fields the route needs", async () => {
-      await post();
-      expect(prisma.booking.create.mock.calls[0][0].include.user).toEqual({
-        select: { email: true, timezone: true },
-      });
+      bookingsData.createBooking.mockResolvedValue(leakyBooking());
     });
 
     it("201 response without Google has no user record or password", async () => {

@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  ACTIVE_BOOKING_STATUS,
-  overlapsRange,
-  validateBookingWindow,
-} from "@/lib/booking-rules";
+import { validateBookingWindow } from "@/lib/booking-rules";
 
 const NOW = new Date("2026-03-02T09:00:00Z");
 const HOUR = 3_600_000;
@@ -62,24 +58,5 @@ describe("validateBookingWindow", () => {
     expect(
       validateBookingWindow(start, new Date(start.getTime() + HOUR), rules),
     ).toBeNull();
-  });
-});
-
-describe("overlapsRange", () => {
-  it("matches bookings that start before the range ends and end after it starts", () => {
-    const start = new Date("2026-03-10T10:00:00Z");
-    const end = new Date("2026-03-10T10:30:00Z");
-    expect(overlapsRange(start, end)).toEqual({
-      startTime: { lt: end },
-      endTime: { gt: start },
-    });
-  });
-});
-
-describe("ACTIVE_BOOKING_STATUS", () => {
-  it("releases cancelled and declined bookings but keeps confirmed and proposed", () => {
-    expect(ACTIVE_BOOKING_STATUS.notIn).toEqual(["cancelled", "declined"]);
-    expect(ACTIVE_BOOKING_STATUS.notIn).not.toContain("confirmed");
-    expect(ACTIVE_BOOKING_STATUS.notIn).not.toContain("proposed");
   });
 });

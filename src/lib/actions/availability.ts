@@ -1,6 +1,9 @@
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
-import { prisma } from "@/lib/prisma.server";
+import {
+  createAvailability,
+  deleteAvailability as removeAvailability,
+} from "@/lib/data/availability";
 
 const TIME_REGEX = /^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$/;
 
@@ -22,14 +25,7 @@ export async function saveAvailability(formData: FormData) {
     throw new Error("End time must be after start time");
   }
 
-  await prisma.availability.create({
-    data: {
-      userId: session.user.id,
-      dayOfWeek,
-      startTime,
-      endTime,
-    },
-  });
+  await createAvailability(session.user.id, { dayOfWeek, startTime, endTime });
 
   redirect("/dashboard/availability");
 }
@@ -42,12 +38,7 @@ export async function deleteAvailability(formData: FormData) {
 
   const id = formData.get("id") as string;
 
-  await prisma.availability.delete({
-    where: {
-      id,
-      userId: session.user.id,
-    },
-  });
+  await removeAvailability(id, session.user.id);
 
   redirect("/dashboard/availability");
 }

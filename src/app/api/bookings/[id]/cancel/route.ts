@@ -1,17 +1,11 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { canManageBooking, getBookingToken } from "@/lib/booking-access";
+import { findBookingWithDetails, setBookingStatus } from "@/lib/data/bookings";
 import { deleteGoogleCalendarEvent } from "@/lib/google-calendar";
-import { prisma } from "@/lib/prisma.server";
 import { sendBookingCancelledEmail } from "@/lib/resend";
 
 async function cancelBooking(id: string, token: string | null) {
-  const booking = await prisma.booking.findUnique({
-    where: { id },
-    include: {
-      user: true,
-      eventType: true,
-    },
-  });
+  const booking = await findBookingWithDetails(id);
 
   if (!booking) {
     return NextResponse.json({ error: "Booking not found" }, { status: 404 });
@@ -44,10 +38,7 @@ async function cancelBooking(id: string, token: string | null) {
   }
 
   // Update booking status
-  await prisma.booking.update({
-    where: { id },
-    data: { status: "cancelled" },
-  });
+  await setBookingStatus(id, "cancelled");
 
   // Send email notification
   try {

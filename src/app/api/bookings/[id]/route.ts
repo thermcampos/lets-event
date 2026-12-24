@@ -1,7 +1,12 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
+import {
+  findBookingSummary,
+  findOwnedBooking,
+  setBookingStatus,
+} from "@/lib/data/bookings";
+import { findUserByEmail } from "@/lib/data/users";
 import { deleteGoogleCalendarEvent } from "@/lib/google-calendar";
-import { prisma } from "@/lib/prisma.server";
 import {
   sendBookingCompletedGuestEmail,
   sendBookingStatusChangedEmail,
@@ -14,21 +19,7 @@ export async function GET(
   try {
     const { id } = await context.params;
 
-    const booking = await prisma.booking.findUnique({
-      where: { id },
-      select: {
-        id: true,
-        status: true,
-        eventTypeId: true,
-        eventType: {
-          select: {
-            id: true,
-            duration: true,
-            title: true,
-          },
-        },
-      },
-    });
+    const booking = await findBookingSummary(id);
 
     if (!booking) {
       return NextResponse.json({ error: "Booking not found" }, { status: 404 });
@@ -75,21 +66,14 @@ export async function PATCH(
       return NextResponse.json({ error: "Invalid status" }, { status: 400 });
     }
 
-    const user = await prisma.user.findUnique({
-      where: { email: session.user.email },
-    });
+    const user = await findUserByEmail(session.user.email);
 
     if (!user) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
 
     // Verify booking belongs to user
-    const booking = await prisma.booking.findFirst({
-      where: {
-        id,
-        userId: user.id,
-      },
-    });
+    const booking = await findOwnedBooking(id, user.id);
 
     if (!booking) {
       return NextResponse.json({ error: "Booking not found" }, { status: 404 });
@@ -139,13 +123,7 @@ export async function PATCH(
     }
 
     // Update booking
-    const updatedBooking = await prisma.booking.update({
-      where: { id },
-      data: { status },
-      include: {
-        eventType: true,
-      },
-    });
+    const updatedBooking = await setBookingStatus(id, status);
 
     // Send email notification
     try {

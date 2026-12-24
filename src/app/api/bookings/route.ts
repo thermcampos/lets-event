@@ -1,18 +1,20 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
-import { bookingHostSelect } from "@/lib/booking-host";
 import { buildBookingDescription } from "@/lib/booking-links";
+import { validateBookingWindow } from "@/lib/booking-rules";
 import {
-  ACTIVE_BOOKING_STATUS,
-  overlapsRange,
-  validateBookingWindow,
-} from "@/lib/booking-rules";
+  countActiveBookings,
+  createBooking,
+  findOverlappingBooking,
+  listBookings,
+  setCalendarEvent,
+} from "@/lib/data/bookings";
+import { findEventTypeWithHostTimezone } from "@/lib/data/event-types";
 import {
   createGoogleCalendarEvent,
   deleteGoogleCalendarEvent,
   isGoogleCalendarConnected,
 } from "@/lib/google-calendar";
-import { prisma } from "@/lib/prisma.server";
 import { sendBookingCreatedEmail } from "@/lib/resend";
 import { getWeekRange } from "@/lib/week";
 
@@ -37,10 +39,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Get event type
-    const eventType = await prisma.eventType.findUnique({
-      where: { id: eventTypeId },
-      include: { user: { select: { timezone: true } } },
-    });
+    const eventType = await findEventTypeWithHostTimezone(eventTypeId);
 
     if (!eventType) {
       return NextResponse.json(
@@ -59,13 +58,11 @@ export async function POST(request: NextRequest) {
     }
 
     // Check for conflicts
-    const conflictingBooking = await prisma.booking.findFirst({
-      where: {
-        eventTypeId,
-        status: ACTIVE_BOOKING_STATUS,
-        ...overlapsRange(start, end),
-      },
-    });
+    const conflictingBooking = await findOverlappingBooking(
+      eventTypeId,
+      start,
+      end,
+    );
 
     if (conflictingBooking) {
       return NextResponse.json(
@@ -81,17 +78,12 @@ export async function POST(request: NextRequest) {
         eventType.user.timezone,
       );
 
-      const weekBookings = await prisma.booking.count({
-        where: {
-          eventTypeId,
-          userId: eventType.userId,
-          startTime: {
-            gte: weekStart,
-            lt: weekEnd,
-          },
-          status: ACTIVE_BOOKING_STATUS,
-        },
-      });
+      const weekBookings = await countActiveBookings(
+        eventTypeId,
+        weekStart,
+        weekEnd,
+        { userId: eventType.userId },
+      );
 
       if (weekBookings >= eventType.maxBookingsPerWeek) {
         return NextResponse.json(
@@ -102,21 +94,15 @@ export async function POST(request: NextRequest) {
     }
 
     // Create booking
-    const booking = await prisma.booking.create({
-      data: {
-        eventTypeId,
-        userId: eventType.userId,
-        guestName,
-        guestEmail,
-        guestNotes: guestNotes || null,
-        startTime: start,
-        endTime: end,
-        status: "confirmed",
-      },
-      include: {
-        eventType: true,
-        user: { select: bookingHostSelect },
-      },
+    const booking = await createBooking({
+      eventTypeId,
+      userId: eventType.userId,
+      guestName,
+      guestEmail,
+      guestNotes: guestNotes || null,
+      startTime: start,
+      endTime: end,
+      status: "confirmed",
     });
 
     // This route is public: never echo the host record back to the guest.
@@ -145,12 +131,9 @@ export async function POST(request: NextRequest) {
         orphanedEventId = calendarEvent.eventId;
 
         // Update booking with Google Calendar info
-        await prisma.booking.update({
-          where: { id: booking.id },
-          data: {
-            googleCalendarEventId: calendarEvent.eventId || null,
-            meetLink: calendarEvent.meetLink || null,
-          },
+        await setCalendarEvent(booking.id, {
+          googleCalendarEventId: calendarEvent.eventId || null,
+          meetLink: calendarEvent.meetLink || null,
         });
         orphanedEventId = undefined; // booking now references the event
 
@@ -224,15 +207,7 @@ export async function GET() {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const bookings = await prisma.booking.findMany({
-      where: { userId: session.user.id },
-      include: {
-        eventType: true,
-      },
-      orderBy: {
-        startTime: "desc",
-      },
-    });
+    const bookings = await listBookings(session.user.id, "desc");
 
     return NextResponse.json(bookings);
   } catch (error) {

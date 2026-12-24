@@ -15,11 +15,12 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/auth", () => ({ auth: mocks.auth }));
 vi.mock("next/navigation", () => ({ redirect: mocks.redirect }));
 vi.mock("next/cache", () => ({ revalidatePath: mocks.revalidatePath }));
-vi.mock("@/lib/prisma.server", () => ({
-  prisma: {
-    account: { deleteMany: mocks.deleteMany },
-    user: { findFirst: mocks.findFirst, update: mocks.update },
-  },
+vi.mock("@/lib/data/accounts", () => ({
+  deleteGoogleAccounts: mocks.deleteMany,
+}));
+vi.mock("@/lib/data/users", () => ({
+  isUsernameTaken: mocks.findFirst,
+  updateUser: mocks.update,
 }));
 
 import {
@@ -43,9 +44,7 @@ describe("disconnectGoogleCalendar", () => {
     await expect(disconnectGoogleCalendar()).rejects.toThrow(
       "REDIRECT:/dashboard/settings",
     );
-    expect(mocks.deleteMany).toHaveBeenCalledWith({
-      where: { userId: "user-1", provider: "google" },
-    });
+    expect(mocks.deleteMany).toHaveBeenCalledWith("user-1");
   });
 
   it("does nothing without a session", async () => {
@@ -60,21 +59,20 @@ describe("updateSettings", () => {
   const fields = { username: "ann", name: "Ann", timezone: "Europe/Lisbon" };
 
   it("saves the profile and revalidates the dashboard", async () => {
-    mocks.findFirst.mockResolvedValue(null);
+    mocks.findFirst.mockResolvedValue(false);
     const result = await updateSettings(null, form(fields));
     expect(result).toEqual({ success: true });
-    expect(mocks.findFirst).toHaveBeenCalledWith({
-      where: { username: "ann", NOT: { id: "user-1" } },
-    });
-    expect(mocks.update).toHaveBeenCalledWith({
-      where: { id: "user-1" },
-      data: { username: "ann", name: "Ann", timezone: "Europe/Lisbon" },
+    expect(mocks.findFirst).toHaveBeenCalledWith("ann", "user-1");
+    expect(mocks.update).toHaveBeenCalledWith("user-1", {
+      username: "ann",
+      name: "Ann",
+      timezone: "Europe/Lisbon",
     });
     expect(mocks.revalidatePath).toHaveBeenCalledWith("/dashboard", "layout");
   });
 
   it("rejects a username another user holds", async () => {
-    mocks.findFirst.mockResolvedValue({ id: "user-2" });
+    mocks.findFirst.mockResolvedValue(true);
     const result = await updateSettings(null, form(fields));
     expect(result).toEqual({ error: "Username already taken" });
     expect(mocks.update).not.toHaveBeenCalled();
@@ -87,7 +85,7 @@ describe("updateSettings", () => {
     );
     expect(result).toEqual({ success: true });
     expect(mocks.findFirst).not.toHaveBeenCalled();
-    expect(mocks.update.mock.calls[0][0].data.username).toBeNull();
+    expect(mocks.update.mock.calls[0][1].username).toBeNull();
   });
 
   it("requires a session", async () => {

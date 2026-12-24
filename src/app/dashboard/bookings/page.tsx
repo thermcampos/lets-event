@@ -3,7 +3,8 @@ import { auth } from "@/auth";
 import { BookingsTable } from "@/components/bookings-table";
 import { ProposalsSection } from "@/components/proposals-section";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { prisma } from "@/lib/prisma.server";
+import { listBookings } from "@/lib/data/bookings";
+import { findUserByEmail } from "@/lib/data/users";
 
 export default async function BookingsPage() {
   const session = await auth();
@@ -12,19 +13,13 @@ export default async function BookingsPage() {
     redirect("/login");
   }
 
-  const user = await prisma.user.findUnique({
-    where: { email: session.user.email },
-  });
+  const user = await findUserByEmail(session.user.email);
 
   if (!user) {
     redirect("/login");
   }
 
-  const allBookings = await prisma.booking.findMany({
-    where: { userId: user.id },
-    include: { eventType: true },
-    orderBy: { startTime: "asc" },
-  });
+  const allBookings = await listBookings(user.id, "asc");
 
   const proposals = allBookings.filter((b) => b.status === "proposed");
   const confirmed = allBookings.filter((b) => b.status === "confirmed");

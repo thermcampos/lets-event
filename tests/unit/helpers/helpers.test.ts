@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { buildBooking, buildEventType } from "./builders";
 import { createGoogleMock } from "./googleapis-mock";
-import { createPrismaMock } from "./prisma-mock";
 import { getRequest, jsonRequest, params } from "./route";
 
 describe("createGoogleMock", () => {
@@ -27,14 +26,6 @@ describe("createGoogleMock", () => {
     g.reset();
     expect(g.tokenListeners).toHaveLength(0);
     expect(g.events.insert).not.toHaveBeenCalled();
-  });
-});
-
-describe("createPrismaMock", () => {
-  it("runs interactive transactions against the same mock", async () => {
-    const prisma = createPrismaMock();
-    const result = await prisma.$transaction(async (tx: unknown) => tx);
-    expect(result).toBe(prisma);
   });
 });
 

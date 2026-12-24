@@ -1,13 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { buildAccount } from "../helpers/builders";
+import { accountsData } from "../helpers/data-mock";
 import { useTestEnv } from "../helpers/env";
 
-const { g, prismaMock } = vi.hoisted(() => ({
+const { g } = vi.hoisted(() => ({
   g: {} as ReturnType<
     typeof import("../helpers/googleapis-mock").createGoogleMock
-  >,
-  prismaMock: {} as ReturnType<
-    typeof import("../helpers/prisma-mock").createPrismaMock
   >,
 }));
 
@@ -16,10 +14,8 @@ vi.mock("googleapis", async () => {
   Object.assign(g, createGoogleMock());
   return { google: g.google };
 });
-vi.mock("@/lib/prisma.server", async () => {
-  const { createPrismaMock } = await import("../helpers/prisma-mock");
-  Object.assign(prismaMock, createPrismaMock());
-  return { prisma: prismaMock };
+vi.mock("@/lib/data/accounts", async () => {
+  return (await import("../helpers/data-mock")).accountsData;
 });
 
 import {
@@ -53,24 +49,24 @@ describe("google-calendar", () => {
       g.events.insert,
       g.events.patch,
       g.events.delete,
-      prismaMock.account.update,
-      prismaMock.account.findFirst,
+      accountsData.updateAccountTokens,
+      accountsData.findGoogleAccount,
     ]) {
       fn.mockReset();
     }
-    prismaMock.account.findFirst.mockResolvedValue(buildAccount());
+    accountsData.findGoogleAccount.mockResolvedValue(buildAccount());
   });
 
   describe("getGoogleCalendarClient", () => {
     it("throws when there is no account", async () => {
-      prismaMock.account.findFirst.mockResolvedValue(null);
+      accountsData.findGoogleAccount.mockResolvedValue(null);
       await expect(getGoogleCalendarClient("user-1")).rejects.toThrow(
         "Google Calendar not connected",
       );
     });
 
     it("throws when there is no refresh_token (cannot survive token expiry)", async () => {
-      prismaMock.account.findFirst.mockResolvedValue(
+      accountsData.findGoogleAccount.mockResolvedValue(
         buildAccount({ refresh_token: null }),
       );
       await expect(getGoogleCalendarClient("user-1")).rejects.toThrow(
@@ -79,7 +75,7 @@ describe("google-calendar", () => {
     });
 
     it("throws when access_token is null", async () => {
-      prismaMock.account.findFirst.mockResolvedValue(
+      accountsData.findGoogleAccount.mockResolvedValue(
         buildAccount({ access_token: null }),
       );
       await expect(getGoogleCalendarClient("user-1")).rejects.toThrow(
@@ -89,9 +85,7 @@ describe("google-calendar", () => {
 
     it("queries by userId and provider google, builds client from env", async () => {
       await getGoogleCalendarClient("user-1");
-      expect(prismaMock.account.findFirst).toHaveBeenCalledWith({
-        where: { userId: "user-1", provider: "google" },
-      });
+      expect(accountsData.findGoogleAccount).toHaveBeenCalledWith("user-1");
       expect(g.oauth2Ctor).toHaveBeenCalledWith("client-id", "client-secret");
       expect(g.setCredentials).toHaveBeenCalledWith({
         access_token: "access-1",
@@ -111,7 +105,7 @@ describe("google-calendar", () => {
     });
 
     it("omits expiry_date when expires_at is not stored", async () => {
-      prismaMock.account.findFirst.mockResolvedValue(
+      accountsData.findGoogleAccount.mockResolvedValue(
         buildAccount({ expires_at: null }),
       );
       await getGoogleCalendarClient("user-1");
@@ -129,13 +123,10 @@ describe("google-calendar", () => {
         refresh_token: "new-refresh",
         expiry_date: 1_900_000_123_456,
       });
-      expect(prismaMock.account.update).toHaveBeenCalledWith({
-        where: { id: "acc-1" },
-        data: {
-          access_token: "new-access",
-          refresh_token: "new-refresh",
-          expires_at: 1_900_000_123,
-        },
+      expect(accountsData.updateAccountTokens).toHaveBeenCalledWith("acc-1", {
+        access_token: "new-access",
+        refresh_token: "new-refresh",
+        expires_at: 1_900_000_123,
       });
     });
 
@@ -145,18 +136,18 @@ describe("google-calendar", () => {
         access_token: "a2",
         expiry_date: 1_900_000_000_000,
       });
-      const arg = prismaMock.account.update.mock.calls[0][0];
-      expect(arg.data).toEqual({
+      const arg = accountsData.updateAccountTokens.mock.calls[0][1];
+      expect(arg).toEqual({
         access_token: "a2",
         expires_at: 1_900_000_000,
       });
-      expect(arg.data).not.toHaveProperty("refresh_token");
+      expect(arg).not.toHaveProperty("refresh_token");
     });
 
     it("keeps the stored expires_at when expiry_date is missing (access-only)", async () => {
       await getGoogleCalendarClient("user-1");
       await g.emitTokens({ access_token: "a2" });
-      expect(prismaMock.account.update.mock.calls[0][0].data).toEqual({
+      expect(accountsData.updateAccountTokens.mock.calls[0][1]).toEqual({
         access_token: "a2",
       });
     });
@@ -164,7 +155,7 @@ describe("google-calendar", () => {
     it("keeps the stored expires_at when expiry_date is missing (with refresh token)", async () => {
       await getGoogleCalendarClient("user-1");
       await g.emitTokens({ access_token: "a2", refresh_token: "r2" });
-      expect(prismaMock.account.update.mock.calls[0][0].data).toEqual({
+      expect(accountsData.updateAccountTokens.mock.calls[0][1]).toEqual({
         access_token: "a2",
         refresh_token: "r2",
       });
@@ -176,7 +167,7 @@ describe("google-calendar", () => {
         access_token: "a2",
         expiry_date: 1_900_000_999_999,
       });
-      expect(prismaMock.account.update.mock.calls[0][0].data.expires_at).toBe(
+      expect(accountsData.updateAccountTokens.mock.calls[0][1].expires_at).toBe(
         1_900_000_999,
       );
     });
@@ -184,18 +175,18 @@ describe("google-calendar", () => {
     it("does nothing when no tokens are present", async () => {
       await getGoogleCalendarClient("user-1");
       await g.emitTokens({});
-      expect(prismaMock.account.update).not.toHaveBeenCalled();
+      expect(accountsData.updateAccountTokens).not.toHaveBeenCalled();
     });
 
     it("does nothing when only expiry_date is present", async () => {
       await getGoogleCalendarClient("user-1");
       await g.emitTokens({ expiry_date: 1_900_000_000_000 });
-      expect(prismaMock.account.update).not.toHaveBeenCalled();
+      expect(accountsData.updateAccountTokens).not.toHaveBeenCalled();
     });
 
     it("a failing update is logged, not thrown (no unhandled rejection)", async () => {
       const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-      prismaMock.account.update.mockRejectedValue(new Error("db down"));
+      accountsData.updateAccountTokens.mockRejectedValue(new Error("db down"));
       await getGoogleCalendarClient("user-1");
       await expect(
         g.emitTokens({ access_token: "a3" }),
@@ -297,7 +288,7 @@ describe("google-calendar", () => {
     });
 
     it("rejects when the calendar is not connected, without calling Google", async () => {
-      prismaMock.account.findFirst.mockResolvedValue(null);
+      accountsData.findGoogleAccount.mockResolvedValue(null);
       await expect(
         createGoogleCalendarEvent("user-1", baseEvent),
       ).rejects.toThrow("Google Calendar not connected");
@@ -423,25 +414,23 @@ describe("google-calendar", () => {
   describe("isGoogleCalendarConnected", () => {
     it("is true with an access token", async () => {
       await expect(isGoogleCalendarConnected("user-1")).resolves.toBe(true);
-      expect(prismaMock.account.findFirst).toHaveBeenCalledWith({
-        where: { userId: "user-1", provider: "google" },
-      });
+      expect(accountsData.findGoogleAccount).toHaveBeenCalledWith("user-1");
     });
 
     it("is false when there is no account", async () => {
-      prismaMock.account.findFirst.mockResolvedValue(null);
+      accountsData.findGoogleAccount.mockResolvedValue(null);
       await expect(isGoogleCalendarConnected("user-1")).resolves.toBe(false);
     });
 
     it("is false when there is no refresh_token", async () => {
-      prismaMock.account.findFirst.mockResolvedValue(
+      accountsData.findGoogleAccount.mockResolvedValue(
         buildAccount({ refresh_token: null }),
       );
       await expect(isGoogleCalendarConnected("user-1")).resolves.toBe(false);
     });
 
     it("is false when access_token is null", async () => {
-      prismaMock.account.findFirst.mockResolvedValue(
+      accountsData.findGoogleAccount.mockResolvedValue(
         buildAccount({ access_token: null }),
       );
       await expect(isGoogleCalendarConnected("user-1")).resolves.toBe(false);
@@ -463,9 +452,9 @@ describe("google-calendar", () => {
         endTime: new Date("2026-03-02T10:30:00Z"),
         attendees: [],
       });
-      expect(prismaMock.account.update).toHaveBeenCalledWith({
-        where: { id: "acc-1" },
-        data: { access_token: "fresh", expires_at: 1_900_000_000 },
+      expect(accountsData.updateAccountTokens).toHaveBeenCalledWith("acc-1", {
+        access_token: "fresh",
+        expires_at: 1_900_000_000,
       });
       expect(result.eventId).toBe("ge-2");
     });

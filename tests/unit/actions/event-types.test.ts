@@ -13,14 +13,10 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/auth", () => ({ auth: mocks.auth }));
 vi.mock("next/navigation", () => ({ redirect: mocks.redirect }));
-vi.mock("@/lib/prisma.server", () => ({
-  prisma: {
-    eventType: {
-      create: mocks.create,
-      update: mocks.update,
-      delete: mocks.del,
-    },
-  },
+vi.mock("@/lib/data/event-types", () => ({
+  createEventType: mocks.create,
+  updateEventType: mocks.update,
+  deleteEventType: mocks.del,
 }));
 
 import {
@@ -52,17 +48,14 @@ describe("createEventType", () => {
     await expect(createEventType(form(base))).rejects.toThrow(
       "REDIRECT:/dashboard/event-types",
     );
-    expect(mocks.create).toHaveBeenCalledWith({
-      data: {
-        userId: "user-1",
-        title: "Intro",
-        slug: "intro",
-        description: "d",
-        duration: 30,
-        maxBookingsPerWeek: null,
-        minimumNoticeHours: 24,
-        maximumNoticeDays: 14,
-      },
+    expect(mocks.create).toHaveBeenCalledWith("user-1", {
+      title: "Intro",
+      slug: "intro",
+      description: "d",
+      duration: 30,
+      maxBookingsPerWeek: null,
+      minimumNoticeHours: 24,
+      maximumNoticeDays: 14,
     });
   });
 
@@ -77,7 +70,7 @@ describe("createEventType", () => {
         }),
       ),
     ).rejects.toThrow("REDIRECT:");
-    expect(mocks.create.mock.calls[0][0].data).toMatchObject({
+    expect(mocks.create.mock.calls[0][1]).toMatchObject({
       maxBookingsPerWeek: 5,
       minimumNoticeHours: 2,
       maximumNoticeDays: 30,
@@ -103,18 +96,15 @@ describe("updateEventType", () => {
     await expect(
       updateEventType("et-1", form({ ...base, active: "on" })),
     ).rejects.toThrow("REDIRECT:/dashboard/event-types");
-    expect(mocks.update).toHaveBeenCalledWith({
-      where: { id: "et-1", userId: "user-1" },
-      data: {
-        title: "Intro",
-        slug: "intro",
-        description: "d",
-        duration: 30,
-        active: true,
-        maxBookingsPerWeek: null,
-        minimumNoticeHours: 24,
-        maximumNoticeDays: 14,
-      },
+    expect(mocks.update).toHaveBeenCalledWith("et-1", "user-1", {
+      title: "Intro",
+      slug: "intro",
+      description: "d",
+      duration: 30,
+      active: true,
+      maxBookingsPerWeek: null,
+      minimumNoticeHours: 24,
+      maximumNoticeDays: 14,
     });
   });
 
@@ -122,7 +112,7 @@ describe("updateEventType", () => {
     await expect(updateEventType("et-1", form(base))).rejects.toThrow(
       "REDIRECT:",
     );
-    expect(mocks.update.mock.calls[0][0].data.active).toBe(false);
+    expect(mocks.update.mock.calls[0][2].active).toBe(false);
   });
 
   it("requires a session and valid fields", async () => {
@@ -142,9 +132,7 @@ describe("deleteEventType", () => {
     await expect(
       deleteEventType("et-1", "/dashboard/event-types"),
     ).rejects.toThrow("REDIRECT:/dashboard/event-types");
-    expect(mocks.del).toHaveBeenCalledWith({
-      where: { id: "et-1", userId: "user-1" },
-    });
+    expect(mocks.del).toHaveBeenCalledWith("et-1", "user-1");
   });
 
   it("stays put without a redirect target", async () => {

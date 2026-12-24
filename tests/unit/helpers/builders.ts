@@ -1,5 +1,3 @@
-import type { PrismaMock } from "./prisma-mock";
-
 export function buildUser(overrides: Record<string, unknown> = {}) {
   return {
     id: "user-1",
@@ -58,5 +56,3 @@ export function buildAccount(overrides: Record<string, unknown> = {}) {
     ...overrides,
   };
 }
-
-export type { PrismaMock };

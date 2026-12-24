@@ -1,6 +1,10 @@
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
-import { prisma } from "@/lib/prisma.server";
+import {
+  createEventType as insertEventType,
+  deleteEventType as removeEventType,
+  updateEventType as saveEventType,
+} from "@/lib/data/event-types";
 
 function intOrDefault<T>(value: FormDataEntryValue | null, fallback: T) {
   return value ? Number.parseInt(value as string, 10) : fallback;
@@ -35,9 +39,7 @@ export async function createEventType(formData: FormData) {
 
   const data = parseEventTypeForm(formData);
 
-  await prisma.eventType.create({
-    data: { userId: session.user.id, ...data },
-  });
+  await insertEventType(session.user.id, data);
 
   redirect("/dashboard/event-types");
 }
@@ -51,10 +53,7 @@ export async function updateEventType(id: string, formData: FormData) {
   const active = formData.get("active") === "on";
   const data = parseEventTypeForm(formData);
 
-  await prisma.eventType.update({
-    where: { id, userId: session.user.id },
-    data: { ...data, active },
-  });
+  await saveEventType(id, session.user.id, { ...data, active });
 
   redirect("/dashboard/event-types");
 }
@@ -66,9 +65,7 @@ export async function deleteEventType(id: string, redirectTo?: string) {
     throw new Error("Unauthorized");
   }
 
-  await prisma.eventType.delete({
-    where: { id, userId: session.user.id },
-  });
+  await removeEventType(id, session.user.id);
 
   if (redirectTo) {
     redirect(redirectTo);

@@ -85,6 +85,7 @@ src/                     # All application code (@/* alias -> src/*)
     ├── prisma.ts          # Server-side Prisma client import (re-exports from prisma.server)
     ├── prisma.server.ts   # Prisma client with pg adapter (DO NOT import in middleware/client)
     ├── actions/           # Server action bodies (importable, unit-tested); pages hold thin "use server" wrappers
+    ├── data/              # Every database query; the only code that uses the ORM (except auth adapter)
     ├── slots.ts           # Slot calculation logic
     ├── google-calendar.ts # Google Calendar API integration
     ├── resend.ts          # Email sending
@@ -104,10 +105,12 @@ tests/
 
 ### Prisma Client Usage
 
-**ALWAYS** use the correct import depending on context:
+Queries live in `src/lib/data/*`. Pages, routes and actions call those functions and never import `prisma`; row types come from `@/lib/data/types`. Updates and deletes reject when no row matches.
+
+Inside `src/lib/data`, use the server client:
 
 ```typescript
-// Server components, API routes, server actions
+// src/lib/data/*
 import { prisma } from "@/lib/prisma.server";
 
 // Do NOT import prisma in:
@@ -174,10 +177,12 @@ GET `/api/slots?eventTypeId=X&date=YYYY-MM-DD` returns available slots for a dat
 **Integration Tests (Vitest, `vitest.integration.config.ts`):**
 - Tests in `tests/integration/`, run via `task test:integration` (uses a separate `eventme_test` database)
 - Fixtures and assertions use plain SQL (`tests/integration/db.ts`) so they survive an ORM change
+- They cover `src/lib/data/**` (100% enforced); every data function needs a test here
 
 **Unit Tests (Vitest):**
 - Tests in `tests/unit/` directory
 - Uses `happy-dom` environment
+- Mock the data layer (`tests/unit/helpers/data-mock.ts`), not Prisma
 - Setup in `vitest.setup.ts` imports jest-dom matchers
 
 ### Booking Status Flow
@@ -262,7 +267,7 @@ Node is pinned to 24.x (`package.json` `engines`, `.node-version`).
 **Add a new API route:**
 1. Create file in `src/app/api/[name]/route.ts`
 2. Export `GET|POST|PATCH|DELETE` handler functions
-3. Use `prisma` from `@/lib/prisma.server` for database access
+3. Query through `src/lib/data/*` for database access
 
 **Add a new dashboard page:**
 1. Create directory in `src/app/dashboard/[page]/`

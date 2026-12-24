@@ -9,34 +9,23 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { prisma } from "@/lib/prisma.server";
+import { listAvailability } from "@/lib/data/availability";
+import { countBookings, listRecentBookings } from "@/lib/data/bookings";
+import { listEventTypes } from "@/lib/data/event-types";
 
 export default async function DashboardPage() {
   const session = await auth();
 
-  if (!session?.user) {
+  if (!session?.user?.id) {
     return null;
   }
 
   const [availability, eventTypes, bookingsCount, recentBookings] =
     await Promise.all([
-      prisma.availability.findMany({
-        where: { userId: session.user.id },
-        orderBy: { dayOfWeek: "asc" },
-      }),
-      prisma.eventType.findMany({
-        where: { userId: session.user.id },
-        orderBy: { createdAt: "desc" },
-      }),
-      prisma.booking.count({
-        where: { userId: session.user.id },
-      }),
-      prisma.booking.findMany({
-        where: { userId: session.user.id },
-        include: { eventType: true },
-        orderBy: { createdAt: "desc" },
-        take: 5,
-      }),
+      listAvailability(session.user.id),
+      listEventTypes(session.user.id),
+      countBookings(session.user.id),
+      listRecentBookings(session.user.id, 5),
     ]);
 
   const DAYS_OF_WEEK = [

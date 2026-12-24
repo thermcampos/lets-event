@@ -1,8 +1,8 @@
 import { addMinutes, isAfter } from "date-fns";
 import { fromZonedTime } from "date-fns-tz";
 import { type NextRequest, NextResponse } from "next/server";
-import { bookingHostSelect } from "@/lib/booking-host";
-import { prisma } from "@/lib/prisma.server";
+import { createBooking } from "@/lib/data/bookings";
+import { findActiveEventTypeWithHost } from "@/lib/data/event-types";
 import { sendProposalReceivedEmail } from "@/lib/resend";
 
 export async function POST(request: NextRequest) {
@@ -45,10 +45,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const eventType = await prisma.eventType.findUnique({
-      where: { id: eventTypeId, active: true },
-      include: { user: true },
-    });
+    const eventType = await findActiveEventTypeWithHost(eventTypeId);
 
     if (!eventType) {
       return NextResponse.json(
@@ -73,22 +70,16 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const booking = await prisma.booking.create({
-      data: {
-        eventTypeId,
-        userId: eventType.userId,
-        guestName,
-        guestEmail,
-        guestNotes: guestNotes || null,
-        proposalMessage: proposalMessage || null,
-        startTime,
-        endTime,
-        status: "proposed",
-      },
-      include: {
-        eventType: true,
-        user: { select: bookingHostSelect },
-      },
+    const booking = await createBooking({
+      eventTypeId,
+      userId: eventType.userId,
+      guestName,
+      guestEmail,
+      guestNotes: guestNotes || null,
+      proposalMessage: proposalMessage || null,
+      startTime,
+      endTime,
+      status: "proposed",
     });
 
     // This route is public: never echo the host record back to the guest.
