@@ -47,6 +47,7 @@ npm run lint             # Check with Biome
 npm run format           # Format with Biome
 
 # Testing
+task test:integration    # Integration tests against the compose Postgres
 task test:e2e            # E2E tests on Chromium in the Playwright Docker image (args after --)
 task test:e2e:all        # E2E tests on every browser
 npm run test:ui          # Playwright UI mode
@@ -95,6 +96,7 @@ prisma/
 
 tests/
   ├── e2e/               # Playwright E2E tests
+  ├── integration/       # Vitest tests against a real Postgres
   └── unit/              # Vitest unit tests
 ```
 
@@ -168,6 +170,10 @@ GET `/api/slots?eventTypeId=X&date=YYYY-MM-DD` returns available slots for a dat
 - The image tag in `docker-compose.yml` must match `@playwright/test` in `package.json` (pinned exactly); bump both together
 - Tests run against a real database (the compose Postgres; migrations are applied before the run)
 - Tests cover end-to-end flows: auth, availability, event types, booking, constraints
+
+**Integration Tests (Vitest, `vitest.integration.config.ts`):**
+- Tests in `tests/integration/`, run via `task test:integration` (uses a separate `eventme_test` database)
+- Fixtures and assertions use plain SQL (`tests/integration/db.ts`) so they survive an ORM change
 
 **Unit Tests (Vitest):**
 - Tests in `tests/unit/` directory
@@ -244,10 +250,12 @@ RESEND_API_KEY=""
 
 ## CI/CD Pipeline
 
-GitHub Actions (`.github/workflows/ci.yml`):
-1. **Build job**: Install deps, generate Prisma client, push migrations, build
-2. **Lint job**: Run Biome checks
-3. **E2E job**: Run Playwright tests (requires PostgreSQL service)
+GitHub Actions (`.github/workflows/ci.yml`, pull requests to `main`):
+1. **Build job**: typecheck, lint, unit tests with coverage, build
+2. **Integration job**: apply migrations to a Postgres service, run `npm run test:integration`
+3. **E2E job**: apply migrations to a Postgres service, run Playwright on Chromium
+
+Node is pinned to 24.x (`package.json` `engines`, `.node-version`).
 
 ## Common Tasks
 
