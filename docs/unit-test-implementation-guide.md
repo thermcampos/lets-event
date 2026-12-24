@@ -1,5 +1,7 @@
 # Unit Test Expansion - Implementation Guide
 
+> Superseded in part: since Prisma 8, tests mock the data layer (`tests/unit/helpers/data-mock.ts`), not Prisma. The Prisma mocks shown below are historical.
+
 Audience: an engineer or AI agent implementing this phase by phase.
 Rules for the implementer: do not run `npm run build` or e2e here; the repo owner runs builds, coverage baselines and e2e. Follow Biome style (2 spaces, double quotes, semicolons).
 

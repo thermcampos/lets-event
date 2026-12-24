@@ -9,7 +9,7 @@ import {
   it,
 } from "vitest";
 import * as bookings from "@/lib/data/bookings";
-import { prisma } from "@/lib/prisma.server";
+import { db as orm } from "@/lib/prisma.server";
 import {
   connect,
   deleteUsers,
@@ -37,7 +37,7 @@ afterEach(async () => {
 
 afterAll(async () => {
   await db.end();
-  await prisma.$disconnect();
+  await orm.close();
 });
 
 /** A time on a fixed day, "10:30" -> 2030-01-01T10:30Z. */
@@ -178,7 +178,7 @@ describe("writing bookings", () => {
       startTime: at("10:00"),
       eventType: { id: eventType.id },
     });
-    expect(Object.keys(created.user)).toEqual(HOST_FIELDS);
+    expect(Object.keys(created.user ?? {})).toEqual(HOST_FIELDS);
   });
 
   it("updates calendar details, status and times", async () => {
@@ -230,6 +230,19 @@ describe("writing bookings", () => {
       }),
     ).rejects.toThrow();
   });
+});
+
+// Server components pass rows to client components, which Next only allows for
+// plain objects.
+it("returns plain objects with Date instances", async () => {
+  await add("10:00", "10:30");
+
+  const [row] = await bookings.listBookings(userId, "asc");
+
+  expect(Object.getPrototypeOf(row)).toBe(Object.prototype);
+  expect(Object.getPrototypeOf(row.eventType)).toBe(Object.prototype);
+  expect(row.startTime).toEqual(at("10:00"));
+  expect(row.createdAt).toBeInstanceOf(Date);
 });
 
 describe("confirmProposal", () => {

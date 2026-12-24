@@ -1,4 +1,7 @@
-import { prisma } from "@/lib/prisma.server";
+import { db } from "@/lib/prisma.server";
+import { found, withParent } from "./found";
+
+const eventTypes = db.orm.public.EventType;
 
 type EventTypeInput = {
   title: string;
@@ -11,59 +14,61 @@ type EventTypeInput = {
 };
 
 export function listEventTypes(userId: string) {
-  return prisma.eventType.findMany({
-    where: { userId },
-    orderBy: { createdAt: "desc" },
-  });
+  return eventTypes
+    .where({ userId })
+    .orderBy((e) => e.createdAt.desc())
+    .all();
 }
 
 export function findOwnedEventType(id: string, userId: string) {
-  return prisma.eventType.findUnique({ where: { id, userId } });
+  return eventTypes.first({ id, userId });
 }
 
 export function findActiveEventTypeBySlug(slug: string, userId: string) {
-  return prisma.eventType.findFirst({
-    where: { slug, userId, active: true },
-  });
+  return eventTypes.first({ slug, userId, active: true });
 }
 
-export function findEventTypeWithHostTimezone(id: string) {
-  return prisma.eventType.findUnique({
-    where: { id },
-    include: { user: { select: { timezone: true } } },
-  });
-}
-
-/** Includes the whole host row: never send the result to a client. */
-export function findEventTypeWithHostAvailability(id: string) {
-  return prisma.eventType.findUnique({
-    where: { id },
-    include: { user: { include: { availability: true } } },
-  });
+export async function findEventTypeWithHostTimezone(id: string) {
+  const row = await eventTypes
+    .include("user", (user) => user.select("timezone"))
+    .first({ id });
+  return row && withParent(row, "user");
 }
 
 /** Includes the whole host row: never send the result to a client. */
-export function findActiveEventTypeWithHost(id: string) {
-  return prisma.eventType.findUnique({
-    where: { id, active: true },
-    include: { user: true },
-  });
+export async function findEventTypeWithHostAvailability(id: string) {
+  const row = await eventTypes
+    .include("user", (user) => user.include("availability"))
+    .first({ id });
+  return row && withParent(row, "user");
+}
+
+/** Includes the whole host row: never send the result to a client. */
+export async function findActiveEventTypeWithHost(id: string) {
+  const row = await eventTypes.include("user").first({ id, active: true });
+  return row && withParent(row, "user");
 }
 
 export function createEventType(userId: string, data: EventTypeInput) {
-  return prisma.eventType.create({ data: { userId, ...data } });
+  return eventTypes.create({ userId, ...data });
 }
 
 /** Rejects unless the event type exists and belongs to `userId`. */
-export function updateEventType(
+export async function updateEventType(
   id: string,
   userId: string,
   data: EventTypeInput & { active: boolean },
 ) {
-  return prisma.eventType.update({ where: { id, userId }, data });
+  return found(
+    await eventTypes.where({ id, userId }).updateFirst(data),
+    "Event type",
+  );
 }
 
 /** Rejects unless the event type exists and belongs to `userId`. */
-export function deleteEventType(id: string, userId: string) {
-  return prisma.eventType.delete({ where: { id, userId } });
+export async function deleteEventType(id: string, userId: string) {
+  return found(
+    await eventTypes.where({ id, userId }).deleteFirst(),
+    "Event type",
+  );
 }

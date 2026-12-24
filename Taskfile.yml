@@ -67,7 +67,7 @@ tasks:
       DATABASE_URL: "{{.TEST_DATABASE_URL}}"
     cmds:
       - docker compose up -d --wait letsevent-db
-      - npx prisma migrate deploy
+      - npx prisma db migrate --no-advance-ref
       - npm run test:integration -- --coverage
 
   # Chromium only by default: running all three browsers against `next dev`
@@ -96,7 +96,7 @@ tasks:
     cmds:
       - >-
         docker compose --profile e2e run --rm letsevent-e2e
-        sh -c 'npm ci --no-audit --no-fund && npx prisma migrate deploy && npx playwright test {{.ARGS}};
+        sh -c 'npm ci --no-audit --no-fund && npx prisma db migrate --no-advance-ref && npx playwright test {{.ARGS}};
         status=$?; chown -R '"$(id -u):$(id -g)"' test-results playwright-report next-env.d.ts 2>/dev/null; exit $status'
 
   db:up:
@@ -108,7 +108,7 @@ tasks:
     deps: [deps]
     env:
       DATABASE_URL: "{{.LOCAL_DATABASE_URL}}"
-    cmd: npx prisma migrate deploy
+    cmd: npx prisma db migrate --no-advance-ref
 
   db:seed:
     desc: Seed the local compose Postgres

@@ -12,7 +12,7 @@ import * as accounts from "@/lib/data/accounts";
 import * as availability from "@/lib/data/availability";
 import * as eventTypes from "@/lib/data/event-types";
 import * as users from "@/lib/data/users";
-import { prisma } from "@/lib/prisma.server";
+import { db as orm } from "@/lib/prisma.server";
 import {
   connect,
   deleteUsers,
@@ -41,7 +41,7 @@ afterEach(async () => {
 
 afterAll(async () => {
   await db.end();
-  await prisma.$disconnect();
+  await orm.close();
 });
 
 async function newUser() {
@@ -198,7 +198,7 @@ describe("event types", () => {
     });
     expect(
       (await eventTypes.findEventTypeWithHostAvailability(id))?.user
-        .availability,
+        ?.availability,
     ).toHaveLength(1);
     expect((await eventTypes.findActiveEventTypeWithHost(id))?.user.id).toBe(
       userId,

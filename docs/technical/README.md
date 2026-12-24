@@ -66,8 +66,7 @@ Let's Event is a meeting scheduling application built with Next.js 16, using ser
 
 ### Database & ORM
 - **PostgreSQL 16** (via Docker)
-- **Prisma 7.4.1** (ORM with pg adapter)
-- **@prisma/adapter-pg** (Connection pooling)
+- **Prisma ORM 8** (`@prisma/orm-postgres` on a `pg` connection pool)
 
 ### Authentication
 - **NextAuth v5.0.0-beta.30** (Credentials Provider)
@@ -332,10 +331,7 @@ cp .env.example .env
 docker-compose up -d
 
 # Run migrations
-npx prisma db push
-
-# Generate Prisma client
-npx prisma generate
+npm run db:migrate
 
 # Start development server
 npm run dev
@@ -481,7 +477,7 @@ npm start
 ### Database Migrations
 
 ```bash
-npx prisma migrate deploy
+npm run db:migrate
 ```
 
 ---
@@ -567,10 +563,9 @@ docker ps
 docker-compose restart
 ```
 
-**Prisma Client Not Found**
+**Contract out of date** (types disagree with the schema)
 ```bash
-# Regenerate client
-npx prisma generate
+npm run contract:emit
 ```
 
 **Port Already in Use**
