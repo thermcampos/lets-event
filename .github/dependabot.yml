@@ -11,6 +11,11 @@ updates:
     # with biome.json's $schema and AGENTS.md (see #74).
     ignore:
       - dependency-name: "@biomejs/biome"
+      # Prisma 8 is a migration, not a bump (#103). Remove once it has landed.
+      - dependency-name: "prisma"
+        versions: [">=8.0.0"]
+      - dependency-name: "@prisma/*"
+        versions: [">=8.0.0"]
 
   - package-ecosystem: github-actions
     directory: /
