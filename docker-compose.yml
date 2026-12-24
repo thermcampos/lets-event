@@ -23,7 +23,7 @@ services:
   # node_modules and .next live in anonymous volumes so the host's install and
   # dev build are untouched.
   letsevent-e2e:
-    image: mcr.microsoft.com/playwright:v1.66.0-noble
+    image: mcr.microsoft.com/playwright:v1.66.1-noble
     profiles: ["e2e"]
     ipc: host
     init: true
