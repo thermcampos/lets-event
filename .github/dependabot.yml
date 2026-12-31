@@ -14,6 +14,9 @@ updates:
     # with biome.json's $schema and AGENTS.md (see #74).
     ignore:
       - dependency-name: "@biomejs/biome"
+      # prisma's dependency tree does not accept TypeScript 7.1 yet (see #115)
+      - dependency-name: "typescript"
+        versions: [">=7.1.0"]
 
   - package-ecosystem: github-actions
     directory: /
